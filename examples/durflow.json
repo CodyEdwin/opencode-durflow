@@ -1,0 +1,11 @@
+{
+  "host": "127.0.0.1",
+  "port": 4319,
+  "dbPath": ".opencode/durflow/durflow.db",
+  "workflowsDir": ".opencode/durflow/workflows",
+  "builtinWorkflows": true,
+  "ui": true,
+  "pollIntervalMs": 100,
+  "leaseMs": 10000,
+  "maxConcurrentRuns": 4
+}

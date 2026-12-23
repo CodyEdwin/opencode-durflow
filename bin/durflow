@@ -1,0 +1,21 @@
+#!/bin/sh
+# Portable launcher: resolve symlinks (npm/bun bin shims), then run with Bun
+# when available, otherwise Node 22.5+.
+SELF="$0"
+while [ -L "$SELF" ]; do
+  LINK="$(readlink "$SELF")" || break
+  case "$LINK" in
+    /*) SELF="$LINK" ;;
+    *) SELF="$(dirname -- "$SELF")/$LINK" ;;
+  esac
+done
+DIR="$(CDPATH= cd -- "$(dirname -- "$SELF")" && pwd)"
+ENTRY="$DIR/../dist/cli.js"
+if command -v bun >/dev/null 2>&1; then
+  exec bun "$ENTRY" "$@"
+fi
+if command -v node >/dev/null 2>&1; then
+  exec node "$ENTRY" "$@"
+fi
+echo "durflow requires Bun or Node 22.5+ on PATH" >&2
+exit 1

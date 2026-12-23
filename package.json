@@ -1,0 +1,73 @@
+{
+  "name": "opencode-durflow",
+  "version": "0.1.0",
+  "description": "Durflow: Temporal-style durable execution for AI agents, built into OpenCode as a plugin with its own web UI. SQLite journaling, deterministic replay, crash recovery, durable timers, signals/approvals and OpenCode Go model/agent steps.",
+  "type": "module",
+  "main": "./dist/plugin.js",
+  "types": "./dist/plugin.d.ts",
+  "exports": {
+    ".": {
+      "import": "./dist/plugin.js",
+      "types": "./dist/plugin.d.ts"
+    },
+    "./cli": {
+      "import": "./dist/cli.js",
+      "types": "./dist/cli.d.ts"
+    }
+  },
+  "bin": {
+    "durflow": "./bin/durflow"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "README.md",
+    "AGENTS.md",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "LICENSE",
+    "docs",
+    "examples"
+  ],
+  "scripts": {
+    "build": "bun build ./src/plugin.ts ./src/cli.ts --outdir ./dist --target node --format esm --packages external && bun run build:types",
+    "build:types": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "prepack": "bun run build"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "opencode-go",
+    "durable-execution",
+    "workflow",
+    "agents",
+    "ai-agents",
+    "temporal",
+    "sqlite",
+    "replay",
+    "human-in-the-loop"
+  ],
+  "author": "ReichArch",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CodyEdwin/opencode-durflow.git"
+  },
+  "homepage": "https://github.com/CodyEdwin/opencode-durflow#readme",
+  "bugs": {
+    "url": "https://github.com/CodyEdwin/opencode-durflow/issues"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@opencode/plugin": "^2.6.6",
+    "@types/bun": "^1.4.5",
+    "@types/node": "^24.0.0",
+    "playwright-core": "^1.66.1",
+    "typescript": "^5.9.3"
+  }
+}
