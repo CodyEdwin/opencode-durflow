@@ -57,7 +57,8 @@ src/
   host/
     types.ts            DurflowHost interface, model spec parsing
     extract.ts          OpenCode context/message extraction (reply, usage)
-    opencode.ts         OpenCode host adapter
+    transcript.ts       chat transcript normalization/bounds + text formatter
+    opencode.ts         OpenCode host adapter (models, sessions, live transcript)
   workflows/
     types.ts            defineWorkflow + WorkflowContext types
     builtin.ts          built-in demo workflows
@@ -76,13 +77,14 @@ All tests run without network access and are deterministic.
 | --- | --- |
 | `tests/store.test.ts` | Schema/migrations, transactions, run/op/signal/event repositories, dedupe, counts, list filters, claim/lease/reclaim queries, persistence across reopen. |
 | `tests/runtime.test.ts` | Run creation/validation, background execution, replay memoization, crash recovery/lease reclaim, retries/backoff/timeouts/checkpoints, durable timers, signals, cancellation, non-determinism detection, workflow registry, event subscriptions, `stop({abort})` release-and-resume, drain. |
-| `tests/lifecycle.test.ts` | opencode-lifecycle artifact reader/summaries/phase chains/artifacts/custom `artifactDir`, option normalization, file bridge, OpenCode RPC+session bridge (start/idempotency/errors/session cleanup), durable `ctx.lifecycle.start/wait` (checkpoints, retries, crash resume without duplicate session, timeout, cancel, missing bridge) and built-in `durflow/lifecycle-run`. |
+| `tests/lifecycle.test.ts` | opencode-lifecycle artifact reader/summaries/phase chains/artifacts/custom `artifactDir`, option normalization, file bridge, OpenCode RPC+session bridge (start/idempotency/errors/session cleanup, transcript reading), durable `ctx.lifecycle.start/wait` (checkpoints, retries, crash resume without duplicate session, timeout, cancel, missing bridge), live transcript aggregation for active lifecycle sessions and built-in `durflow/lifecycle-run`. |
+| `tests/transcript.test.ts` | Chat transcript normalizer (real OpenCode context shapes: user/assistant text/reasoning/tool streaming/running/completed/error, usage, synthetic/system/compaction, caps/truncation, errors), `formatTranscriptText`, OpenCode host `readSessionTranscript`, SQLite migration 2/persistence, agent poller live snapshots and fallback after completion. |
 | `tests/context.test.ts` | Replay context primitives in isolation: memoized steps, attempts, signals, sleep, logs, cancellation, non-determinism errors. |
 | `tests/host.test.ts` | Model spec parsing, OpenCode host model resolution (default + explicit + variant), `generateText`, child session create/prompt idempotency/wait/context extraction, usage aggregation, error wrapping. |
 | `tests/loader.test.ts` | Discovery depth/extensions/exclusions, import cache busting, export shapes, validation errors, duplicate names, built-in merge/user override, reload. |
-| `tests/server.test.ts` | REST endpoints, validation errors, status codes, SSE replay/live/auto-close, dashboard HTML and JS syntax, security headers, port fallback, shutdown. |
-| `tests/plugin.test.ts` | Plugin setup with a fake OpenCode plugin context: tool + command registration, status/ui/workflows/reload/start/list/get/signal/cancel/lifecycle tool actions, `/durflow` command relay (including `/durflow lifecycle`), generate/agent through the plugin host, lifecycle RPC/API + UI through the plugin (with RPC and read-only fallback), built-in `durflow/lifecycle-run`, load errors, `ui:false`, cleanup. |
-| `tests/cli.test.ts` | CLI help/version/argument errors plus every subcommand against a real test API server (json/human output, wait/timeout, signal, cancel, lifecycle/lifecycle-start, failures, unreachable server). |
+| `tests/server.test.ts` | REST endpoints (including `/api/runs/:id/transcript` and `/api/lifecycle/runs/:id/transcript`), validation errors, status codes, SSE replay/live/auto-close, dashboard HTML and JS syntax/transcript UI hooks, security headers, port fallback, shutdown. |
+| `tests/plugin.test.ts` | Plugin setup with a fake OpenCode plugin context: tool + command registration, status/ui/workflows/reload/start/list/get/signal/cancel/lifecycle/transcript tool actions, `/durflow` command relay (including `/durflow lifecycle`, `/durflow transcript`, `/durflow lifecycle-transcript`), generate/agent through the plugin host, lifecycle RPC/API + UI through the plugin (with RPC and read-only fallback), built-in `durflow/lifecycle-run`, load errors, `ui:false`, cleanup. |
+| `tests/cli.test.ts` | CLI help/version/argument errors plus every subcommand against a real test API server (json/human output, wait/timeout, signal, cancel, lifecycle/lifecycle-start, transcript/lifecycle-transcript, failures, unreachable server). |
 | `tests/config.test.ts` | Config defaults, file loading, option overrides, clamping, invalid file fallback, schema. |
 
 Helpers: ``tests/helpers.ts` provides `FakeClock`, `FakeHost`, `createTestRuntime`, `tempProject`, `tempDir`, `waitFor`, and `seedRun`. `tests/fake-opencode.ts` implements the OpenCode plugin surface used by `plugin.ts` (model, generate, session, tool/command transforms, cross-plugin `rpc` with a fake lifecycle start, location/options) and records calls.
@@ -128,6 +130,7 @@ The test suite uses fakes; every release should also be exercised inside real Op
    - `POST /api/lifecycle/runs` (or `durflow lifecycle-start "<goal>" --target implemented`) creates a run, prompts a background OpenCode child session, and a lifecycle run appears in `.opencode/lifecycle/runs/`.
    - Starting `durflow/lifecycle-run` with a short `timeoutMs` starts a lifecycle run via durable `ctx.lifecycle.start`, polls via `ctx.lifecycle.wait`, and completes with status/phase/artifacts (timeout path is fine for live validation; unit tests cover completion).
    - With lifecycle RPC removed/older version, the Lifecycle view still lists existing runs read-only and start returns a clear `lifecycle_unavailable`/501 error.
+   - **Live agent chat:** start an agent workflow (`durflow/agent` with a multi-tool prompt) or a Lifecycle run and poll `/api/runs/:id/transcript` (or `/api/lifecycle/runs/:id/transcript`) every ~300ms while it runs; confirm messages/tool states/text grow in progress, not only at the end. Open the dashboard run detail **Agent activity** tab (and Lifecycle detail **Agent activity** panel) in a browser: verify the LIVE badge, streaming reasoning/text, tool cards/input/output, chat session tabs, auto-follow and preserved expanded details; take screenshots. Verify `durflow transcript <runId>` / `durflow lifecycle-transcript <lcId>` from the packed CLI and `action: "transcript"` through the tool.
 6. Global install check for releases: add `"opencode-durflow"` to `~/.config/opencode/opencode.json` `plugins` (and `"opencode-lifecycle"` 0.3.0 if integrating) and verify the plugin loads in OpenCode.
 
 ## Manual API smoke test
@@ -153,7 +156,7 @@ curl -sN http://127.0.0.1:4319/api/runs/<id>/events
    bun pm pack --dry-run   # or: npm pack --dry-run
    ```
 
-   Expect 37 files: `dist/` (bundles + declarations), `bin/durflow`, `docs/`, `examples/`, `README.md`, `AGENTS.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `LICENSE`, `package.json` — and no source, tests, or config files.
+   Expect 38 files: `dist/` (bundles + declarations), `bin/durflow`, `docs/`, `examples/`, `README.md`, `AGENTS.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `LICENSE`, `package.json` — and no source, tests, or config files.
 6. Commit, tag `vX.Y.Z`, push to GitHub (`CodyEdwin/opencode-durflow`), create the GitHub release.
 7. Publish to npm: `bun publish --access public` (or `npm publish --access public`). New packages may briefly show a staged placeholder while npm finalizes propagation; confirm `npm view opencode-durflow version` reports the release.
 8. Install from the registry (e.g. `opencode-durflow@X.Y.Z` in global `opencode.json`) and verify the plugin loads and `/api/health` reports the version.

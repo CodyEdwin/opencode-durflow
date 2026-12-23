@@ -1,6 +1,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import type { AgentTranscript } from "../src/host/transcript.js";
 import type {
   CreateAgentSessionRequest,
   DurflowHost,
@@ -58,6 +59,8 @@ export class FakeHost implements DurflowHost {
   promptImpl?: (request: PromptSessionRequest) => Promise<void> | void;
   waitImpl?: (sessionID: string, signal?: AbortSignal) => Promise<void> | void;
   readImpl?: (sessionID: string) => Promise<HostAgentResult> | HostAgentResult;
+  transcriptImpl?: (sessionID: string, options?: { active?: boolean }) => Promise<AgentTranscript> | AgentTranscript;
+  transcript?: AgentTranscript;
   resolveImpl?: (spec?: ModelSpec) => Promise<ModelRef | undefined> | ModelRef | undefined;
 
   generateCalls: GenerateRequest[] = [];
@@ -65,6 +68,7 @@ export class FakeHost implements DurflowHost {
   promptCalls: PromptSessionRequest[] = [];
   waitCalls: Array<{ sessionID: string; signal?: AbortSignal }> = [];
   readCalls: string[] = [];
+  transcriptCalls: Array<{ sessionID: string; active?: boolean }> = [];
   deleteCalls: string[] = [];
   sessions = new Map<string, FakeSession>();
   private sessionCounter = 0;
@@ -75,6 +79,7 @@ export class FakeHost implements DurflowHost {
     this.promptCalls = [];
     this.waitCalls = [];
     this.readCalls = [];
+    this.transcriptCalls = [];
     this.deleteCalls = [];
   }
 
@@ -142,6 +147,19 @@ export class FakeHost implements DurflowHost {
       usage: { inputTokens: 10, outputTokens: 5, cost: 0 },
     };
     return result;
+  }
+
+  async readSessionTranscript(sessionID: string, options: { active?: boolean } = {}): Promise<AgentTranscript> {
+    this.transcriptCalls.push({ sessionID, active: options.active });
+    if (this.transcriptImpl) return await this.transcriptImpl(sessionID, options);
+    if (this.transcript) {
+      return {
+        ...this.transcript,
+        sessionID,
+        ...(options.active ? { status: "running" as const } : {}),
+      };
+    }
+    throw new Error("FakeHost: no transcript configured");
   }
 
   async deleteSession(sessionID: string): Promise<void> {

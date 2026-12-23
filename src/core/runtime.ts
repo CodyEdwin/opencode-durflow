@@ -25,6 +25,7 @@ import type {
 import type { DurflowHost } from "../host/types.js";
 import type { PublicWorkflowInfo, WorkflowDefinition } from "../workflows/types.js";
 import type { LifecycleBridge } from "../integrations/lifecycle.js";
+import type { AgentTranscript } from "../host/transcript.js";
 import { isWorkflowDefinition } from "../workflows/types.js";
 
 export type RuntimeLogLevel = "debug" | "info" | "warn" | "error";
@@ -42,6 +43,8 @@ export interface DurflowRuntimeOptions {
   instanceId?: string;
   /** Optional opencode-lifecycle integration bridge for ctx.lifecycle. */
   lifecycle?: LifecycleBridge;
+  /** Poll interval (ms) for live agent transcript snapshots while waiting. */
+  transcriptPollIntervalMs?: number;
   onLog?: (level: RuntimeLogLevel, message: string, meta?: Record<string, unknown>) => void;
 }
 
@@ -80,6 +83,28 @@ export interface RuntimeStats {
 export interface SignalResult {
   signal: SignalRecord;
   run: RunRecord;
+}
+
+export interface RunTranscriptEntry {
+  sessionID: string;
+  /** Operation seq this entry is anchored to (latest/active one when ops share a session). */
+  seq: number;
+  /** All operation seqs that share this session (e.g. lifecycle start + wait). */
+  operationSeqs: number[];
+  kind: "agent" | "lifecycle";
+  name: string;
+  operationStatus: OperationRecord["status"];
+  /** True while an operation for this session is still running. */
+  active: boolean;
+  lifecycleRunId?: string;
+  updatedAt: number;
+  transcript: AgentTranscript;
+}
+
+export interface RunTranscriptsResult {
+  runId: string;
+  runStatus: RunStatus;
+  transcripts: RunTranscriptEntry[];
 }
 
 const WORKFLOW_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}$/;
@@ -143,6 +168,7 @@ export class DurflowRuntime {
   private readonly leaseMs: number;
   private readonly maxConcurrentRuns: number;
   private readonly lifecycle: LifecycleBridge | undefined;
+  private readonly transcriptPollIntervalMs: number | undefined;
   private readonly onLog: ((level: RuntimeLogLevel, message: string, meta?: Record<string, unknown>) => void) | undefined;
   private readonly workflows = new Map<string, WorkflowDefinition>();
   private readonly active = new Map<string, { controller: AbortController; promise: Promise<void> }>();
@@ -165,6 +191,7 @@ export class DurflowRuntime {
     this.maxConcurrentRuns = clampInt(options.maxConcurrentRuns, 4, 1, 64);
     this.owner = options.instanceId ?? `df_${randomBytes(6).toString("hex")}`;
     this.lifecycle = options.lifecycle;
+    this.transcriptPollIntervalMs = options.transcriptPollIntervalMs;
     this.onLog = options.onLog;
     this.store = new DurflowStore(options.storePath);
   }
@@ -340,6 +367,119 @@ export class DurflowRuntime {
   getRunEvents(runId: string, afterId = 0): EventRecord[] {
     this.requireRun(runId);
     return this.store.listEvents(runId, { afterId });
+  }
+
+  /**
+   * Aggregated chat transcripts for every agent/lifecycle session in a run.
+   * Live-fetches from the host/lifecycle bridge while an operation is running
+   * (or when no snapshot exists yet) and stores the snapshot; falls back to
+   * journaled snapshots after completion/crash so transcripts stay viewable.
+   */
+  async getRunTranscripts(runId: string): Promise<RunTranscriptsResult> {
+    const run = this.requireRun(runId);
+    const ops = this.store.listOps(runId);
+    const storedRows = this.store.listTranscripts(runId);
+    const storedBySeq = new Map(storedRows.map((row) => [row.seq, row]));
+    const entries = new Map<string, RunTranscriptEntry>();
+    const now = this.now();
+
+    const asRecord = (value: unknown): Record<string, any> =>
+      value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, any>) : {};
+    const firstString = (...values: unknown[]): string | undefined => {
+      for (const value of values) if (typeof value === "string" && value) return value;
+      return undefined;
+    };
+
+    const persist = (seq: number, sessionID: string, transcript: AgentTranscript) => {
+      try {
+        this.store.saveTranscript(runId, seq, sessionID, { ...transcript, sessionID: transcript.sessionID || sessionID }, now);
+      } catch {
+        // observability only
+      }
+    };
+
+    const extractOpInfo = (op: OperationRecord): { sessionID?: string; lifecycleRunId?: string } => {
+      const result = asRecord(op.result);
+      const progress = asRecord(op.progress);
+      if (op.kind === "agent") return { sessionID: firstString(result.sessionID, progress.sessionID) };
+      const detail = asRecord(result.detail);
+      return {
+        sessionID: firstString(result.sessionID, result.run?.sessionID, detail.run?.sessionID, detail.summary?.sessionID, progress.sessionID),
+        lifecycleRunId: firstString(result.runId, detail.summary?.id, detail.run?.id, progress.runId),
+      };
+    };
+    // correlate lifecycle start/wait operations that share a lifecycle run id
+    const lifecycleSessions = new Map<string, string>();
+    for (const op of ops) {
+      if (op.kind !== "lifecycle") continue;
+      const info = extractOpInfo(op);
+      if (info.lifecycleRunId && info.sessionID) lifecycleSessions.set(info.lifecycleRunId, info.sessionID);
+    }
+
+    for (const op of ops) {
+      if (op.kind !== "agent" && op.kind !== "lifecycle") continue;
+      const info = extractOpInfo(op);
+      let sessionID = info.sessionID;
+      const lifecycleRunId = info.lifecycleRunId;
+      if (op.kind === "lifecycle" && !sessionID && lifecycleRunId) sessionID = lifecycleSessions.get(lifecycleRunId);
+      if (!sessionID) continue;
+      const stored = storedBySeq.get(op.seq);
+      const active = op.status === "running";
+      let transcript: AgentTranscript | undefined;
+      if (op.kind === "agent" && this.host.readSessionTranscript && (active || !stored)) {
+        try {
+          const live = await this.host.readSessionTranscript(sessionID, { active });
+          if (live) {
+            transcript = live;
+            persist(op.seq, sessionID, live);
+          }
+        } catch {
+          // fall back to stored snapshot
+        }
+      } else if (op.kind === "lifecycle" && this.lifecycle?.readSessionTranscript && (active || !stored)) {
+        try {
+          const live = await this.lifecycle.readSessionTranscript(sessionID);
+          if (live) {
+            transcript = live;
+            persist(op.seq, sessionID, live);
+          }
+        } catch {
+          // fall back to stored snapshot
+        }
+      }
+      if (!transcript) transcript = stored?.data;
+      if (!transcript) continue;
+      const entry: RunTranscriptEntry = {
+        sessionID,
+        seq: op.seq,
+        operationSeqs: [op.seq],
+        kind: op.kind,
+        name: op.name,
+        operationStatus: op.status,
+        active,
+        updatedAt: stored?.updatedAt ?? transcript.updatedAt ?? now,
+        transcript,
+      };
+      if (lifecycleRunId) entry.lifecycleRunId = lifecycleRunId;
+      const existing = entries.get(sessionID);
+      if (!existing) {
+        entries.set(sessionID, entry);
+        continue;
+      }
+      const seqs = Array.from(new Set([...existing.operationSeqs, ...entry.operationSeqs])).sort((a, b) => a - b);
+      const preferNew = active && !existing.active ? true : existing.active && !active ? false : entry.seq >= existing.seq;
+      const chosen = preferNew ? entry : existing;
+      chosen.operationSeqs = seqs;
+      chosen.active = existing.active || active;
+      chosen.lifecycleRunId = chosen.lifecycleRunId ?? existing.lifecycleRunId ?? entry.lifecycleRunId;
+      chosen.updatedAt = Math.max(chosen.updatedAt ?? 0, existing.updatedAt ?? 0, entry.updatedAt ?? 0);
+      entries.set(sessionID, chosen);
+    }
+
+    const transcripts = Array.from(entries.values()).sort(
+      (a, b) => Number(b.active) - Number(a.active) || b.seq - a.seq,
+    );
+    return { runId, runStatus: run.status, transcripts };
   }
 
   listRuns(filter: RunFilter = {}): RunListResult {
@@ -603,6 +743,7 @@ export class DurflowRuntime {
         signal: controller.signal,
         emitEvent,
         lifecycle: this.lifecycle,
+        transcriptPollIntervalMs: this.transcriptPollIntervalMs,
       });
       const output = await definition.handler(context, run.input);
       if (leaseLost) return;

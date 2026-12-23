@@ -35,9 +35,10 @@ Workflow-as-code (.opencode/durflow/workflows/*.ts)
 - **Workflow-as-code** — drop `.ts`/`.mts`/`.js`/`.mjs` files into `.opencode/durflow/workflows/`. No package import is required: `export default { name, description, inputExample, async handler(ctx, input) { … } }`. Load errors are surfaced without stopping healthy workflows; reload picks up new/changed files.
 - **Embedded HTTP API + web UI** — a dark Temporal-style dashboard served by the plugin itself: workflow catalog with input examples and a start modal, filterable/searchable runs list, run detail with event history timeline, operations table, signals panel, approve/reject buttons, signal and cancel actions, and live polling. Port falls back automatically if `4319` is taken.
 - **Tool, slash command and CLI** — the `durflow` tool and `/durflow` command inside OpenCode, plus a `durflow` CLI (`status`, `health`, `workflows`, `reload`, `start`, `run`, `list`, `get`, `signal`, `cancel`, `ui`) that talks to the HTTP API.
+- **Watch agents work live** — an **Agent activity** chat viewer streams the real OpenCode session transcript while agents run: user prompts, thinking/reasoning blocks, streamed text, tool calls with inputs/results/errors/durations and token/cost usage (system instruction dumps are hidden). It works for `ctx.agent` steps in Durflow runs (durable snapshots journaled in SQLite) and for `opencode-lifecycle` runs on the Lifecycle detail page; multiple agent sessions get tabs, auto-follow scroll and preserved expanded thinking/tool details.
 - **opencode-lifecycle integration** — when [`opencode-lifecycle`](https://github.com/CodyEdwin/opencode-lifecycle) (`>=0.3.0`) is installed alongside Durflow, the dashboard has a **Lifecycle** view (list, detail, start modal), the API/CLI/tool expose lifecycle runs, and workflows can call durable `ctx.lifecycle.start()` / `ctx.lifecycle.wait()`. Reading lifecycle runs also works read-only from `.opencode/lifecycle/runs` with older lifecycle versions.
 - **Built-in demo workflows** — `durflow/echo`, `durflow/approval`, `durflow/timer`, `durflow/generate`, `durflow/agent`, `durflow/approval-agent` and `durflow/lifecycle-run` work immediately after install.
-- **0 dependencies, 140+ deterministic tests**, TypeScript strict mode, Bun/Node 22.5+ compatible.
+- **0 dependencies, 160+ deterministic tests**, TypeScript strict mode, Bun/Node 22.5+ compatible.
 
 ## Install
 
@@ -101,6 +102,14 @@ Or ask the agent naturally:
 > Start the `durflow/approval` workflow for deploying v1, show me the dashboard link, then approve it.
 
 The dashboard opens with the workflow catalog. Click **Start run** on `durflow/approval`, then open the run and click **Approve** (or **Reject**).
+
+### Watch the agent work live
+
+Start any workflow that uses `ctx.agent` (e.g. `durflow/agent`) or a Lifecycle run, then:
+
+- On the Durflow run page open the **Agent activity** tab (or click **● Watch live / View chat** on an agent/lifecycle operation) to watch the chat log update every ~0.65s. While an agent is running, a green **LIVE** pill and “Agent is working” banner point you straight to it.
+- On a Lifecycle run detail page the **Agent activity** panel streams the bound OpenCode session automatically.
+- From chat/terminal use the `durflow` tool `action: "transcript"`, `/durflow transcript <runId>`, `/durflow lifecycle-transcript <lcRunId>`, or `durflow transcript <runId>` / `durflow lifecycle-transcript <lcRunId>` for a text snapshot. See [`docs/WORKFLOWS.md`](docs/WORKFLOWS.md) and [`docs/HTTP_API.md`](docs/HTTP_API.md).
 
 ### Lifecycle integration
 
@@ -199,6 +208,8 @@ durflow get <runId> [--json]          # aliases: show, inspect
 durflow signal <runId> <name> [--payload '<json>' | --payload-file <file>]
 durflow cancel <runId> [--reason <text>]
 durflow lifecycle [runId] [--json]     # opencode-lifecycle runs (list or detail)
+durflow transcript <runId> [--session <sessionID>] [--limit <n>] [--json]
+durflow lifecycle-transcript <runId> [--limit <n>] [--json]
 durflow lifecycle-start <goal> [--target <implemented|released|operated>] [--autonomy <guided|autopilot>] [--guided] [--title <title>] [--json]
 durflow ui [--open]
 durflow version | durflow help [command]
@@ -227,6 +238,8 @@ All endpoints are served by the plugin at the dashboard base URL. JSON in, JSON 
 | `POST` | `/api/runs/:id/signal` | Deliver `{ name, payload? }` → `{ signal, run }`. |
 | `POST` | `/api/runs/:id/cancel` | Request cancellation `{ reason? }` → `{ run, immediate }`. |
 | `GET` | `/api/runs/:id/events?after=<eventId>` | Server-Sent Events stream (also supports `Last-Event-ID`); closes after a terminal event. |
+| `GET` | `/api/runs/:id/transcript` | Live/recent agent chat transcripts for agent and lifecycle operations: `{ runId, runStatus, transcripts: [{ sessionID, seq, operationSeqs, kind, name, operationStatus, active, lifecycleRunId?, updatedAt, transcript }] }`. |
+| `GET` | `/api/lifecycle/runs/:id/transcript` | Live Lifecycle session chat: `{ lifecycleRunId, sessionID, lifecycleStatus, phase, updatedAt, transcript }` (501 `transcript_unavailable` without session access). |
 | `GET` | `/api/lifecycle/runs` | List `opencode-lifecycle` runs (read from disk) + status counts, `canStart`, `artifactDir`. |
 | `POST` | `/api/lifecycle/runs` | Start a Lifecycle run: `{ goal, target?, autonomy?, title? }` → `201 { runId, sessionID, run, message, existing }` (requires lifecycle >= 0.3.0; `501 lifecycle_unavailable` otherwise). |
 | `GET` | `/api/lifecycle/runs/:id` | Lifecycle run detail: `{ run, summary, artifacts: { "plan.md": "…" }, artifactDir }`. |

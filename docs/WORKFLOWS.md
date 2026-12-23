@@ -150,6 +150,15 @@ const result = await ctx.agent({
 - Agent capabilities are governed by the OpenCode agent you choose and any `permissions` rules passed. To allow autonomous edits/tools in a background run, pass an appropriate agent and/or permission rules (e.g. `[{ action: "*", resource: "*", effect: "allow" }]`).
 - Consider wrapping agent steps in a human approval signal when the agent can make impactful changes.
 
+### Watching agent work live
+
+Every `ctx.agent` call runs in an OpenCode child session whose chat log can be watched while it works (and inspected afterwards):
+
+- Durflow polls the session context while waiting and journals bounded snapshots (`transcripts` table), so `GET /api/runs/:runId/transcript` returns live reasoning, text, tool calls, inputs/outputs/errors and usage. The dashboard's run detail **Agent activity** tab renders it as a chat log with a LIVE badge and auto-follow; operations of kind `agent` and `lifecycle` have **● Watch live / View chat** buttons.
+- `durflow` tool `action: "transcript"` (`runId`, optional `sessionID`/`limit`), `/durflow transcript <runId> [sessionID]`, and `durflow transcript <runId> [--session <id>] [--limit <n>] [--json]` return the same chat log as text/JSON.
+- Lifecycle runs (including `ctx.lifecycle.start` sessions and `durflow/lifecycle-run` workflow sessions) are viewable the same way: the Lifecycle detail page streams the bound session, `GET /api/lifecycle/runs/:id/transcript`, `durflow lifecycle-transcript <lcRunId>` (CLI), tool `transcript` with `lifecycleRunId`, and `/durflow lifecycle-transcript <lcRunId>`.
+- Long sessions are bounded (latest 200 messages / ~600 KB / 12 KB per part/output; tool outputs capped with `truncated` flags); snapshots are observability-only and never change workflow results or replay determinism.
+
 ### `ctx.sleep`
 
 ```ts

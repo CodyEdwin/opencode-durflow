@@ -260,7 +260,7 @@ describe("lifecycle file reader and summaries", () => {
 });
 
 describe("OpenCode lifecycle bridge (RPC + sessions)", () => {
-  function makeOpencodeFake(overrides: { rpcStart?: (input: any) => any; sessionCreate?: (input: any) => any; withRpc?: boolean } = {}) {
+  function makeOpencodeFake(overrides: { rpcStart?: (input: any) => any; sessionCreate?: (input: any) => any; withRpc?: boolean; sessionContext?: (input: any) => any } = {}) {
     const dir = tempProject();
     const createCalls: any[] = [];
     const removeCalls: any[] = [];
@@ -275,6 +275,7 @@ describe("OpenCode lifecycle bridge (RPC + sessions)", () => {
         remove: async (input: any) => {
           removeCalls.push(input);
         },
+        ...(overrides.sessionContext ? { context: async (input: any) => overrides.sessionContext!(input) } : {}),
       },
     };
     if (overrides.withRpc !== false) {
@@ -355,6 +356,40 @@ describe("OpenCode lifecycle bridge (RPC + sessions)", () => {
     const bad = makeOpencodeFake({ sessionCreate: () => ({ nothing: true }) });
     await expect(bad.bridge.startExternal!({ goal: "No id" })).rejects.toMatchObject({ code: "lifecycle_error" });
     expect(bad.rpcCalls).toEqual([]);
+  });
+
+  test("reads a lifecycle-bound OpenCode session transcript through the bridge", async () => {
+    const fake = makeOpencodeFake({
+      sessionContext: (_input) => [
+        { type: "user", id: "msg_u", text: "Do the lifecycle task", time: { created: 1000 } },
+        {
+          type: "assistant",
+          id: "msg_a",
+          time: { created: 1001, completed: 2000 },
+          agent: "general",
+          model: { providerID: "opencode-go", id: "deepseek-v4.1-flash" },
+          finish: "stop",
+          content: [
+            { type: "reasoning", text: "Plan the work" },
+            { type: "tool", id: "call_1", name: "write", state: { status: "completed", input: { path: "out.txt" }, content: [{ type: "text", text: "ok" }] } },
+            { type: "text", text: "DONE" },
+          ],
+        },
+      ],
+    });
+    expect(typeof fake.bridge.readSessionTranscript).toBe("function");
+    const transcript = await fake.bridge.readSessionTranscript!("ses_lifecycle_live");
+    expect(transcript.sessionID).toBe("ses_lifecycle_live");
+    expect(transcript.status).toBe("idle");
+    expect(transcript.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+    expect(transcript.messages[1].parts.map((p) => p.type)).toEqual(["reasoning", "tool", "text"]);
+    expect((transcript.messages[1].parts[1] as any)).toMatchObject({ name: "write", status: "completed", output: "ok" });
+
+    const unavailable = makeOpencodeFake();
+    await expect(unavailable.bridge.readSessionTranscript!("ses_x")).rejects.toMatchObject({
+      code: "transcript_unavailable",
+      message: expect.stringContaining("session.context"),
+    });
   });
 
   test("RPC errors, invalid responses and missing RPC become clear lifecycle errors", async () => {
@@ -690,6 +725,60 @@ describe("durable ctx.lifecycle primitives", () => {
     await env.runtime.close();
   });
 
+  test("runtime live-fetches transcripts for active lifecycle sessions", async () => {
+    const fake = makeFakeBridge();
+    let calls = 0;
+    fake.bridge.readSessionTranscript = async (sessionID) => {
+      calls += 1;
+      return {
+        sessionID,
+        status: "running",
+        updatedAt: 777,
+        totalMessages: 2,
+        truncated: false,
+        messages: [
+          { id: "msg_u", role: "user", parts: [{ type: "text", text: "Dynamic goal" }] },
+          { id: "msg_a", role: "assistant", parts: [{ type: "reasoning", text: "Working on it" }, { type: "text", text: "partial" }] },
+        ],
+      };
+    };
+    const env = createTestRuntime({ lifecycle: fake.bridge, pollIntervalMs: 10, transcriptPollIntervalMs: 25 });
+    env.runtime.register({
+      name: "test/lc-active",
+      async handler(ctx) {
+        const started = await ctx.lifecycle.start({ goal: "Dynamic goal" });
+        return ctx.lifecycle.wait(started.runId, { pollIntervalMs: 5000, timeoutMs: 0, stopOn: ["done"] });
+      },
+    });
+    env.runtime.start();
+    env.runtime.createRun({ workflow: "test/lc-active", id: "run_lc_active" });
+    try {
+      await waitFor(() => {
+        const detail = env.runtime.getRunDetail("run_lc_active");
+        return detail.operations.length === 2 && detail.operations[1]?.status === "running" ? true : undefined;
+      }, { timeoutMs: 2000, intervalMs: 15 });
+      const live = await env.runtime.getRunTranscripts("run_lc_active");
+      expect(live.runStatus).toBe("running");
+      expect(live.transcripts).toHaveLength(1);
+      expect(live.transcripts[0]).toMatchObject({
+        sessionID: "ses_fake_1",
+        kind: "lifecycle",
+        lifecycleRunId: "lc_dyn",
+        active: true,
+        operationStatus: "running",
+        operationSeqs: [0, 1],
+      });
+      expect(live.transcripts[0].transcript.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+      expect(calls).toBeGreaterThanOrEqual(1);
+      // Snapshot persisted for fallback when the session is no longer live.
+      expect(env.runtime.store.listTranscripts("run_lc_active").length).toBeGreaterThanOrEqual(1);
+      env.runtime.cancel("run_lc_active", "done watching");
+      await waitFor(() => (env.runtime.getRun("run_lc_active")?.status === "cancelled" ? true : undefined), { timeoutMs: 2000 });
+    } finally {
+      await env.runtime.close({ abort: true });
+    }
+  });
+
   test("built-in durflow/lifecycle-run starts a run and waits for it", async () => {
     const fake = makeFakeBridge();
     fake.detail.run = normalizeLifecycleRun({ id: "lc_dyn", title: "Dynamic", goal: "Dynamic goal", status: "done", phase: "review", target: "implemented", autonomy: "autopilot", tasks: [], criteria: [] })!;
@@ -712,6 +801,31 @@ describe("durable ctx.lifecycle primitives", () => {
       artifacts: ["plan.md"],
     });
     expect(detail.events.some((event) => event.type === "log" && (event.data as any).message === "Lifecycle run started")).toBe(true);
+
+    // Runtime transcript aggregation includes the lifecycle session (deduped across start+wait ops).
+    fake.bridge.readSessionTranscript = async (sessionID) => ({
+      sessionID,
+      status: "idle",
+      updatedAt: 123,
+      totalMessages: 1,
+      truncated: false,
+      messages: [
+        { id: "msg_u", role: "user", parts: [{ type: "text", text: "Ship integration" }] },
+        { id: "msg_a", role: "assistant", finish: "stop", parts: [{ type: "text", text: "DONE" }] },
+      ],
+    });
+    const transcripts = await env.runtime.getRunTranscripts("run_builtin_lc");
+    expect(transcripts.runStatus).toBe("completed");
+    expect(transcripts.transcripts).toHaveLength(1);
+    expect(transcripts.transcripts[0]).toMatchObject({
+      sessionID: "ses_fake_1",
+      kind: "lifecycle",
+      lifecycleRunId: "lc_dyn",
+      active: false,
+      operationStatus: "completed",
+      operationSeqs: [0, 1],
+    });
+    expect(transcripts.transcripts[0].transcript.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
     await env.runtime.close();
   });
 });

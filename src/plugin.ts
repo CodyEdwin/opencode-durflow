@@ -9,6 +9,7 @@ import {
   formatLifecycleRunSummary,
   type LifecycleBridge,
 } from "./integrations/lifecycle.js";
+import { formatTranscriptText } from "./host/transcript.js";
 import { startApiServer, type ApiServerHandle, type WorkflowStatusInfo } from "./server.js";
 import { loadWorkflowSet } from "./workflows/loader.js";
 import { defineWorkflow, isWorkflowDefinition } from "./workflows/types.js";
@@ -62,6 +63,7 @@ export const durflowToolDescription = (): string =>
     "- signal: deliver a durable signal to a run (runId, name, payload) — e.g. approval decisions.",
     "- cancel: cancel a run (runId, optional reason).",
     "- lifecycle: list opencode-lifecycle runs, inspect one with lifecycleRunId, or start an Autopilot run with goal/target/autonomy/title (requires opencode-lifecycle >= 0.3.0).",
+    "- transcript: read the live/recent agent chat log (reasoning, streamed text, tool calls, outputs). Set runId for a Durflow run (optional sessionID picks an agent session; limit messages with limit) or lifecycleRunId for a Lifecycle run.",
     "- help: action reference.",
     "",
     "Workflows can call OpenCode models/agents (including OpenCode Go) through ctx.generate and ctx.agent, and durable Lifecycle runs through ctx.lifecycle.start/wait. Runs execute in the background and can be watched live in the web UI.",
@@ -72,7 +74,7 @@ export const durflowToolInput = {
   properties: {
     action: {
       type: "string",
-      enum: ["status", "ui", "workflows", "reload", "start", "list", "get", "signal", "cancel", "lifecycle", "help"],
+      enum: ["status", "ui", "workflows", "reload", "start", "list", "get", "signal", "cancel", "lifecycle", "transcript", "help"],
       description: "Durflow action to perform.",
     },
     workflow: { type: "string", description: "Workflow name for action=start, or filter for action=list." },
@@ -86,7 +88,8 @@ export const durflowToolInput = {
       type: "string",
       description: "Optional status filter for action=list: pending, running, waiting, completed, failed, cancelled (comma separated).",
     },
-    limit: { type: "number", description: "Maximum runs for action=list (default 20)." },
+    limit: { type: "number", description: "Maximum runs for action=list (default 20), or maximum transcript messages for action=transcript (default 50, 0 = all)." },
+    sessionID: { type: "string", description: "OpenCode session id for action=transcript when a run has multiple agent/lifecycle sessions." },
     lifecycleRunId: { type: "string", description: "Lifecycle run id for action=lifecycle inspection." },
     goal: { type: "string", description: "Goal for action=lifecycle to start a Lifecycle run." },
     target: {
@@ -304,8 +307,78 @@ export async function runDurflowAction(state: ToolRuntime, args: Record<string, 
         ...runs.slice(0, 20).map((run) => `- ${run.id} · ${run.title} · ${run.status} · phase ${run.phase} · tasks ${run.progress.tasksDone}/${run.progress.tasksTotal} · criteria ${run.progress.criteriaMet}/${run.progress.criteriaTotal}`),
       ].join("\n");
     }
+    case "transcript": {
+      const limitArg = args.limit;
+      const limit =
+        typeof limitArg === "number" && Number.isFinite(limitArg)
+          ? limitArg === 0
+            ? 0
+            : Math.max(1, Math.min(200, Math.trunc(limitArg)))
+          : 50;
+      const lifecycleRunId = typeof args.lifecycleRunId === "string" ? args.lifecycleRunId.trim() : "";
+      if (lifecycleRunId) {
+        const bridge = state.lifecycle;
+        if (!bridge) return "Error: Lifecycle integration is not available in this runtime.";
+        const detail = bridge.get(lifecycleRunId);
+        if (!detail) throw new DurflowError(`Lifecycle run "${lifecycleRunId}" was not found.`, { code: "lifecycle_not_found" });
+        const sessionID =
+          (typeof detail.run.sessionID === "string" && detail.run.sessionID) ||
+          (typeof detail.summary.sessionID === "string" && detail.summary.sessionID) ||
+          "";
+        if (!sessionID) {
+          throw new DurflowError(`Lifecycle run "${lifecycleRunId}" has no OpenCode session bound yet.`, { code: "session_not_found" });
+        }
+        if (typeof bridge.readSessionTranscript !== "function") {
+          throw new DurflowError(
+            "Live Lifecycle transcripts require OpenCode session access. Start OpenCode with the opencode-lifecycle plugin (>=0.3.0) instead of a read-only file reader.",
+            { code: "transcript_unavailable" },
+          );
+        }
+        const transcript = await bridge.readSessionTranscript(sessionID);
+        const header = [
+          `Lifecycle run ${lifecycleRunId} · session ${sessionID} · ${detail.summary.status} · phase ${detail.summary.phase}`,
+          `Agent chat: ${transcript.status} · ${transcript.messages.length} of ${transcript.totalMessages} message(s)${transcript.truncated ? " · earlier content hidden" : ""}`,
+        ];
+        if (state.api) header.push(`Dashboard: ${state.api.url}/#/lifecycle/${encodeURIComponent(lifecycleRunId)}`);
+        const body = formatTranscriptText(transcript, { limit, maxChars: 12_000 });
+        return [...header, "", body || "(no messages yet)"].join("\n");
+      }
+      if (typeof args.runId !== "string" || !args.runId.trim()) {
+        throw new DurflowError("action=transcript requires `runId` (Durflow run) or `lifecycleRunId` (Lifecycle run).", { code: "invalid_request" });
+      }
+      const runId = args.runId.trim();
+      const result = await runtime.getRunTranscripts(runId);
+      const entries = result.transcripts;
+      if (entries.length === 0) {
+        return `No agent transcript recorded for run ${runId} yet.${state.api ? `\nDashboard: ${state.api.url}/#/runs/${encodeURIComponent(runId)}` : ""}`;
+      }
+      const requestedSession = typeof args.sessionID === "string" ? args.sessionID.trim() : "";
+      let entry = entries[0];
+      if (requestedSession) {
+        const found = entries.find((item) => item.sessionID === requestedSession);
+        if (!found) {
+          throw new DurflowError(
+            `No transcript for session "${requestedSession}" in run ${runId}. Available: ${entries.map((item) => item.sessionID).join(", ")}.`,
+            { code: "session_not_found" },
+          );
+        }
+        entry = found;
+      } else {
+        const active = entries.find((item) => item.active);
+        if (active) entry = active;
+      }
+      const transcript = entry.transcript;
+      const header = [
+        `Run ${runId} · ${entry.kind} ${entry.name} · session ${entry.sessionID} · ${entry.active ? "LIVE" : entry.operationStatus}${entry.lifecycleRunId ? ` · lifecycle ${entry.lifecycleRunId}` : ""}`,
+        `Agent chat: ${transcript.status} · ${transcript.messages.length} of ${transcript.totalMessages} message(s)${transcript.truncated ? " · earlier content hidden" : ""}`,
+      ];
+      if (entries.length > 1) header.push(`Sessions: ${entries.map((item) => `${item.sessionID} (${item.kind}${item.active ? ", live" : ""})`).join(", ")}`);
+      if (state.api) header.push(`Dashboard: ${state.api.url}/#/runs/${encodeURIComponent(runId)}`);
+      const body = formatTranscriptText(transcript, { limit, maxChars: 12_000 });
+      return [...header, "", body || "(no messages yet)"].join("\n");
+    }
     default:
-      return `Error: unknown action "${action}". Valid actions: status, ui, workflows, reload, start, list, get, signal, cancel, lifecycle, help.`;
+      return `Error: unknown action "${action}". Valid actions: status, ui, workflows, reload, start, list, get, signal, cancel, lifecycle, transcript, help.`;
   }
 }
 
@@ -340,6 +413,8 @@ export const DURFLOW_COMMAND_HELP = [
   "  /durflow signal <runId> <name> [json]  deliver a signal/approval",
   "  /durflow cancel <runId> [reason] cancel a run",
   "  /durflow lifecycle              list opencode-lifecycle runs (or: lifecycle start <goal> / lifecycle <runId>)",
+  "  /durflow transcript <runId> [sessionID]      watch/replay an agent chat log for a Durflow run",
+  "  /durflow lifecycle-transcript <runId>        watch/replay the agent chat log of a Lifecycle run",
 ].join("\n");
 
 function splitFirst(text: string): [string, string] {
@@ -410,6 +485,14 @@ export function createDurflowCommandHandler(state: ToolRuntime, notify: (session
         } else {
           message = await runDurflowAction(state, { action: "lifecycle", lifecycleRunId: rest });
         }
+      } else if (sub === "transcript") {
+        const [runId, sessionID] = splitFirst(rest);
+        if (!runId) message = "Usage: /durflow transcript <runId> [sessionID]";
+        else message = await runDurflowAction(state, { action: "transcript", runId, sessionID: sessionID || undefined });
+      } else if (sub === "lifecycle-transcript") {
+        const [lifecycleRunId] = splitFirst(rest);
+        if (!lifecycleRunId) message = "Usage: /durflow lifecycle-transcript <lifecycleRunId>";
+        else message = await runDurflowAction(state, { action: "transcript", lifecycleRunId });
       } else {
         message = `Unknown /durflow subcommand "${sub}".\n\n${DURFLOW_COMMAND_HELP}`;
       }

@@ -1,6 +1,7 @@
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin";
 import { ConfigurationError, DurflowError } from "../core/errors.js";
 import { extractFinalAssistant, normalizeDefaultModel } from "./extract.js";
+import { normalizeTranscript, type AgentTranscript } from "./transcript.js";
 import {
   normalizeModelSpec,
   type CreateAgentSessionRequest,
@@ -150,6 +151,14 @@ export function createOpenCodeHost(ctx: PluginContext, options: OpenCodeHostOpti
     return extractFinalAssistant(raw, sessionID);
   }
 
+  async function readSessionTranscript(sessionID: string, waitOptions: { active?: boolean } = {}): Promise<AgentTranscript> {
+    if (!sessionApi || typeof sessionApi.context !== "function") {
+      throw new ConfigurationError("session.context is unavailable in this OpenCode runtime.");
+    }
+    const raw = await sessionApi.context({ sessionID });
+    return normalizeTranscript(raw, sessionID, { active: waitOptions.active });
+  }
+
   async function deleteSession(sessionID: string): Promise<void> {
     if (sessionApi && typeof sessionApi.remove === "function") {
       await sessionApi.remove({ sessionID });
@@ -164,6 +173,7 @@ export function createOpenCodeHost(ctx: PluginContext, options: OpenCodeHostOpti
     promptSession,
     waitSession,
     readSessionResult,
+    readSessionTranscript,
     deleteSession,
   };
 }

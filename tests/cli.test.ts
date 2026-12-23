@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import type { LifecycleBridge } from "../src/integrations/lifecycle.js";
+import { normalizeTranscript } from "../src/host/transcript.js";
 import { join } from "node:path";
 import { runCli } from "../src/cli.js";
 import { startApiServer, type ApiServerHandle } from "../src/server.js";
@@ -38,8 +39,37 @@ async function startCliFixture(options: { withReload?: boolean; lifecycle?: Life
         throw new Error("boom");
       },
     },
+    {
+      name: "demo/agent",
+      description: "Runs an agent",
+      async handler(ctx) {
+        return ctx.agent({ prompt: "Watch the CLI agent", agent: "general" });
+      },
+    },
   ]);
-  let workflowStatus = { errors: [], files: ["demo.ts"], userCount: 3, builtinCount: 0 };
+  env.host.transcript = normalizeTranscript(
+    [
+      { id: "msg_u", type: "user", time: { created: 1_700_000_000_000 }, text: "Watch the CLI agent" },
+      {
+        id: "msg_a",
+        type: "assistant",
+        time: { created: 1_700_000_001_000, completed: 1_700_000_002_000 },
+        agent: "general",
+        model: { providerID: "opencode-go", id: "deepseek-v4.1-flash" },
+        finish: "stop",
+        tokens: { input: 120, output: 10 },
+        cost: 0.0007,
+        content: [
+          { type: "reasoning", text: "CLI agent thinking" },
+          { type: "tool", id: "call_1", name: "write", state: { status: "completed", input: { path: "cli.txt", content: "ok" }, content: [{ type: "text", text: "Created cli.txt" }] } },
+          { type: "text", text: "CLI AGENT DONE" },
+        ],
+      },
+    ],
+    "ses_cli_agent",
+    { now: 1_700_000_003_000 },
+  );
+  let workflowStatus = { errors: [], files: ["demo.ts"], userCount: 4, builtinCount: 0 };
   const handle: ApiServerHandle = await startApiServer({
     runtime: env.runtime,
     host: "127.0.0.1",
@@ -52,7 +82,7 @@ async function startCliFixture(options: { withReload?: boolean; lifecycle?: Life
     reloadWorkflows: options.withReload
       ? async () => {
           env.runtime.register({ name: "demo/reloaded", description: "Reloaded workflow", handler: async () => "reloaded" });
-          workflowStatus = { errors: [], files: ["demo.ts", "reloaded.ts"], userCount: 4, builtinCount: 0 };
+          workflowStatus = { errors: [], files: ["demo.ts", "reloaded.ts"], userCount: 5, builtinCount: 0 };
           return workflowStatus;
         }
       : undefined,
@@ -125,11 +155,11 @@ describe("CLI help, version and argument handling", () => {
 
     capture = io();
     expect(await runCli(["version"], capture.streams)).toBe(0);
-    expect(capture.out.join("\n")).toBe("durflow 0.1.0");
+    expect(capture.out.join("\n")).toBe("durflow 0.2.0");
 
     capture = io();
     expect(await runCli(["--version"], capture.streams)).toBe(0);
-    expect(capture.out.join("\n")).toBe("durflow 0.1.0");
+    expect(capture.out.join("\n")).toBe("durflow 0.2.0");
   });
 
   test("reports bad commands, flags and arguments with exit code 2", async () => {
@@ -171,11 +201,11 @@ describe("CLI against the plugin API", () => {
       expect(status.stdout).toContain("Durflow 9.9.9 · project cli-test");
       expect(status.stdout).toContain("Worker test-worker");
       expect(status.stdout).toContain("online");
-      expect(status.stdout).toContain("Workflows: 3");
+      expect(status.stdout).toContain("Workflows: 4");
       expect(status.stdout).toContain("Runs: 0 total");
       expect(status.stdout).toContain(`Dashboard: ${fx.base}`);
       const statusJson = await fx.run(["status", "--json"]);
-      expect(statusJson.parsed.stats.workflows).toBe(3);
+      expect(statusJson.parsed.stats.workflows).toBe(4);
       expect(statusJson.parsed.health.projectName).toBe("cli-test");
 
       const ui = await fx.run(["ui"]);
@@ -189,11 +219,11 @@ describe("CLI against the plugin API", () => {
       expect(workflows.stdout).toContain("Echoes a message");
       expect(workflows.stdout).toContain('example input: {"message":"hello"}');
       const workflowsJson = await fx.run(["workflows", "--json"]);
-      expect(workflowsJson.parsed.workflows.map((w: any) => w.name)).toEqual(["demo/approval", "demo/echo", "demo/fail"]);
+      expect(workflowsJson.parsed.workflows.map((w: any) => w.name)).toEqual(["demo/agent", "demo/approval", "demo/echo", "demo/fail"]);
 
       const reload = await fx.run(["reload"]);
       expect(reload.code).toBe(0);
-      expect(reload.stdout).toContain("Reloaded: 4 workflow(s) (4 user, 0 built-in).");
+      expect(reload.stdout).toContain("Reloaded: 5 workflow(s) (5 user, 0 built-in).");
       expect((await fx.run(["workflows"])).stdout).toContain("demo/reloaded");
       const reloadJson = await fx.run(["reload", "--json"]);
       expect(reloadJson.parsed.workflows.map((w: any) => w.name)).toContain("demo/reloaded");
@@ -564,6 +594,136 @@ describe("CLI lifecycle integration", () => {
   });
 });
 
+describe("CLI transcript commands", () => {
+  test("transcript prints a readable chat log, supports JSON/limit/session and errors", async () => {
+    const fx = await startCliFixture();
+    try {
+      const ran = await fx.run(["run", "demo/agent", "--input", '{"prompt":"Watch the CLI agent"}', "--id", "run_cli_agent"]);
+      expect(ran.code).toBe(0);
+      expect(ran.stdout).toContain("completed");
+      const tx = await fx.run(["transcript", "run_cli_agent"]);
+      expect(tx.code).toBe(0);
+      expect(tx.stdout).toContain("run_cli_agent · agent agent · session ses_0001 · completed");
+      expect(tx.stdout).toContain("Agent chat: idle · 2 of 2 message(s)");
+      expect(tx.stdout).toContain(`Dashboard: ${fx.base}/#/runs/run_cli_agent`);
+      expect(tx.stdout).toContain("[user");
+      expect(tx.stdout).toContain("Watch the CLI agent");
+      expect(tx.stdout).toContain("[assistant");
+      expect(tx.stdout).toContain("[thinking] CLI agent thinking");
+      expect(tx.stdout).toContain("[tool write · completed");
+      expect(tx.stdout).toContain("> Created cli.txt");
+      expect(tx.stdout).toContain("CLI AGENT DONE");
+      expect(tx.stdout).toContain("tokens in=120 out=10");
+      expect(tx.stdout).toContain("cost=0.0007");
+
+      const json = await fx.run(["transcript", "run_cli_agent", "--json"]);
+      expect(json.code).toBe(0);
+      expect(json.parsed.transcripts[0]).toMatchObject({ sessionID: "ses_0001", kind: "agent", operationStatus: "completed", active: false });
+      expect(json.parsed.transcripts[0].transcript.messages[1].parts.map((p: any) => p.type)).toEqual(["reasoning", "tool", "text"]);
+
+      const limited = await fx.run(["transcript", "run_cli_agent", "--limit", "1"]);
+      expect(limited.code).toBe(0);
+      expect(limited.stdout).toContain("CLI AGENT DONE");
+      expect(limited.stdout).not.toContain("[user");
+      expect(limited.stdout).toContain("earlier transcript truncated");
+
+      const allMessages = await fx.run(["transcript", "run_cli_agent", "--limit", "0"]);
+      expect(allMessages.code).toBe(0);
+      expect(allMessages.stdout).toContain("Watch the CLI agent");
+
+      const bySession = await fx.run(["transcript", "run_cli_agent", "--session", "ses_0001"]);
+      expect(bySession.code).toBe(0);
+      expect(bySession.stdout).toContain("session ses_0001");
+      const badSession = await fx.run(["transcript", "run_cli_agent", "--session", "ses_nope"]);
+      expect(badSession.code).toBe(1);
+      expect(badSession.stderr).toContain('No transcript for session "ses_nope"');
+      expect(badSession.stderr).toContain("ses_0001");
+
+      const badLimit = await fx.run(["transcript", "run_cli_agent", "--limit", "nope"]);
+      expect(badLimit.code).toBe(2);
+      expect(badLimit.stderr).toContain("--limit must be a non-negative integer");
+      const noId = await fx.run(["transcript"]);
+      expect(noId.code).toBe(2);
+      expect(noId.stderr).toContain("Usage: durflow transcript <runId>");
+      const missing = await fx.run(["transcript", "run_missing"]);
+      expect(missing.code).toBe(1);
+      expect(missing.stderr).toContain('Run "run_missing" was not found.');
+      expect(missing.stderr).toContain("(404)");
+
+      await fx.run(["start", "demo/echo", "--id", "run_cli_plain"]);
+      await fx.waitForStatus("run_cli_plain", ["completed"]);
+      const plain = await fx.run(["transcript", "run_cli_plain"]);
+      expect(plain.code).toBe(0);
+      expect(plain.stdout).toContain("No agent transcript recorded for run run_cli_plain yet.");
+    } finally {
+      await fx.close();
+    }
+  });
+
+  test("lifecycle-transcript prints Lifecycle session chat and reports unavailable bridges", async () => {
+    const runDetail = {
+      run: { id: "lc_cli_chat", goal: "Watch lifecycle", sessionID: "ses_lc_chat", status: "active", phase: "build" },
+      summary: { id: "lc_cli_chat", status: "active", phase: "build", sessionID: "ses_lc_chat", progress: { tasksDone: 0, tasksTotal: 0, criteriaMet: 0, criteriaTotal: 0, evidenceCount: 0, evidencePassed: 0, evidenceFailed: 0, findingsOpen: 0, findingsTotal: 0, decisions: 0, transitions: 0, debugRounds: 0 }, phases: [] },
+      artifacts: {},
+    };
+    const transcript = normalizeTranscript(
+      [
+        { type: "user", id: "u", text: "Watch lifecycle", time: { created: 1000 } },
+        {
+          type: "assistant",
+          id: "a",
+          agent: "lifecycle-autopilot",
+          time: { created: 1001, completed: 2000 },
+          finish: "stop",
+          content: [{ type: "text", text: "LIFECYCLE CHAT LOG" }],
+        },
+      ],
+      "ses_lc_chat",
+    );
+    const bridge: LifecycleBridge = {
+      directory: "/tmp/p",
+      artifactDir: "/tmp/p/.opencode/lifecycle",
+      canStart: true,
+      list: () => [runDetail.summary as any],
+      get: (id) => (id === "lc_cli_chat" ? (runDetail as any) : undefined),
+      readSessionTranscript: async () => transcript,
+      startExternal: async () => { throw new Error("not used"); },
+    };
+    const fx = await startCliFixture({ lifecycle: bridge });
+    try {
+      const tx = await fx.run(["lifecycle-transcript", "lc_cli_chat"]);
+      expect(tx.code).toBe(0);
+      expect(tx.stdout).toContain("Lifecycle run lc_cli_chat · session ses_lc_chat · active · phase build");
+      expect(tx.stdout).toContain("Agent chat: idle · 2 of 2 message(s)");
+      expect(tx.stdout).toContain("LIFECYCLE CHAT LOG");
+      expect(tx.stdout).toContain(`Dashboard: ${fx.base}/#/lifecycle/lc_cli_chat`);
+      const json = await fx.run(["lifecycle-transcript", "lc_cli_chat", "--json"]);
+      expect(json.code).toBe(0);
+      expect(json.parsed.transcript.messages[1].parts[0]).toEqual({ type: "text", text: "LIFECYCLE CHAT LOG" });
+      const noId = await fx.run(["lifecycle-transcript"]);
+      expect(noId.code).toBe(2);
+      expect(noId.stderr).toContain("Usage: durflow lifecycle-transcript <runId>");
+      const missing = await fx.run(["lifecycle-transcript", "lc_missing"]);
+      expect(missing.code).toBe(1);
+      expect(missing.stderr).toContain('Lifecycle run "lc_missing" was not found.');
+      expect(missing.stderr).toContain("(404)");
+    } finally {
+      await fx.close();
+    }
+
+    const noTranscriptBridge: LifecycleBridge = { ...bridge, readSessionTranscript: undefined };
+    const unavailable = await startCliFixture({ lifecycle: noTranscriptBridge });
+    try {
+      const result = await unavailable.run(["lifecycle-transcript", "lc_cli_chat"]);
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("Live Lifecycle transcripts require the OpenCode session bridge");
+      expect(result.stderr).toContain("(501)");
+    } finally {
+      await unavailable.close();
+    }
+  });
+});
+
 describe("bin/durflow launcher", () => {
   test("resolves symlinks from node_modules/.bin and prints the version", () => {
     const root = tempDir();
@@ -574,7 +734,7 @@ describe("bin/durflow launcher", () => {
     symlinkSync(target, link);
     const result = Bun.spawnSync(["sh", link, "--version"], { stdout: "pipe", stderr: "pipe" });
     expect(result.exitCode).toBe(0);
-    expect(result.stdout.toString().trim()).toBe("durflow 0.1.0");
+    expect(result.stdout.toString().trim()).toBe("durflow 0.2.0");
     expect(result.stderr.toString()).not.toContain("Module not found");
   });
 });

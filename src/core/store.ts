@@ -2,6 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { SerializedError } from "./errors.js";
+import type { AgentTranscript, StoredTranscript } from "../host/transcript.js";
 import type {
   EventRecord,
   OperationRecord,
@@ -11,7 +12,7 @@ import type {
   SignalRecord,
 } from "./types.js";
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 const MIGRATIONS: Array<{ version: number; sql: string }> = [
   {
@@ -85,6 +86,24 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
 
       CREATE INDEX IF NOT EXISTS idx_events_run ON events(run_id, id);
       CREATE UNIQUE INDEX IF NOT EXISTS idx_events_dedupe ON events(run_id, key) WHERE key IS NOT NULL;
+    `,
+  },
+  {
+    version: 2,
+    sql: `
+      CREATE TABLE IF NOT EXISTS transcripts (
+        run_id      TEXT NOT NULL,
+        seq         INTEGER NOT NULL,
+        session_id  TEXT NOT NULL,
+        status      TEXT NOT NULL,
+        data        TEXT NOT NULL,
+        updated_at  INTEGER NOT NULL,
+        PRIMARY KEY (run_id, seq),
+        FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_transcripts_run ON transcripts(run_id, updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_transcripts_session ON transcripts(session_id);
     `,
   },
 ];
@@ -665,5 +684,49 @@ export class DurflowStore {
       "SELECT * FROM events WHERE run_id = ? AND id > ? ORDER BY id ASC LIMIT ?",
     ).all(runId, afterId, limit) as Array<Record<string, any>>;
     return rows.map((row) => this.rowToEvent(row));
+  }
+
+  // ---------------------------------------------------------------------------
+  // Agent transcripts (live/durable chat snapshots per agent/lifecycle op)
+  // ---------------------------------------------------------------------------
+
+  private rowToTranscript(row: Record<string, any>): StoredTranscript | undefined {
+    const data = parseJson<AgentTranscript>(row.data);
+    if (!data || typeof data !== "object") return undefined;
+    return {
+      runId: String(row.run_id),
+      seq: Number(row.seq),
+      sessionID: String(row.session_id),
+      status: String(row.status),
+      data,
+      updatedAt: Number(row.updated_at),
+    };
+  }
+
+  /** Insert or replace the latest transcript snapshot for a run operation. */
+  saveTranscript(runId: string, seq: number, sessionID: string, transcript: AgentTranscript, updatedAt: number): void {
+    this.stmt(
+      `INSERT INTO transcripts (run_id, seq, session_id, status, data, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(run_id, seq) DO UPDATE SET
+         session_id = excluded.session_id,
+         status = excluded.status,
+         data = excluded.data,
+         updated_at = excluded.updated_at`,
+    ).run(runId, seq, sessionID, transcript.status, JSON.stringify(transcript), updatedAt);
+  }
+
+  getTranscript(runId: string, seq: number): StoredTranscript | undefined {
+    const row = this.stmt("SELECT * FROM transcripts WHERE run_id = ? AND seq = ?").get(runId, seq) as
+      | Record<string, any>
+      | undefined;
+    return row ? this.rowToTranscript(row) : undefined;
+  }
+
+  listTranscripts(runId: string): StoredTranscript[] {
+    const rows = this.stmt("SELECT * FROM transcripts WHERE run_id = ? ORDER BY seq ASC").all(runId) as Array<
+      Record<string, any>
+    >;
+    return rows.map((row) => this.rowToTranscript(row)).filter((item): item is StoredTranscript => item !== undefined);
   }
 }

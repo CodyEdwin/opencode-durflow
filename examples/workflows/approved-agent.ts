@@ -1,6 +1,9 @@
 // Human-in-the-loop agent: wait for approval, then let an OpenCode agent run
 // with tools. The child session and prompt id are checkpointed, so a crash
 // re-attaches to the same session instead of starting over.
+// Watch it work live: open the run's "Agent activity" tab in the Durflow
+// dashboard (or `durflow transcript <runId>`) to stream thinking, text and
+// tool calls while the agent runs.
 export default {
   name: "example/approved-agent",
   description: "Ask for approval, then run an autonomous OpenCode agent that can use tools",

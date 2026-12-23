@@ -6,8 +6,8 @@ import { startApiServer, type ApiServerHandle, type WorkflowStatusInfo } from ".
 import { dashboardAssets, renderDashboard } from "../src/ui/dashboard.js";
 import type { DurflowRuntime } from "../src/core/runtime.js";
 import { DurflowError } from "../src/core/errors.js";
-import type { LifecycleBridge } from "../src/integrations/lifecycle.js";
-import { createTestRuntime, tempDir, type TestEnv } from "./helpers.js";
+import { createFileLifecycleBridge, type LifecycleBridge } from "../src/integrations/lifecycle.js";
+import { createTestRuntime, tempDir, tempProject, type TestEnv } from "./helpers.js";
 
 interface Fixture {
   env: TestEnv;
@@ -20,11 +20,12 @@ interface Fixture {
 
 async function startFixture(options: {
   projectName?: string;
+  directory?: string;
   reloadWorkflows?: (runtime: DurflowRuntime, setStatus: (next: WorkflowStatusInfo) => void) => Promise<WorkflowStatusInfo>;
   omitReload?: boolean;
   lifecycle?: LifecycleBridge;
 } = {}): Promise<Fixture> {
-  const env = createTestRuntime({ pollIntervalMs: 20 });
+  const env = createTestRuntime({ pollIntervalMs: 20, directory: options.directory });
   env.runtime.registerMany([
     {
       name: "demo/echo",
@@ -908,6 +909,13 @@ describe("lifecycle integration API", () => {
     expect(assets.css).toContain(".phase-step.current");
     expect(assets.css).toContain(".badge.awaiting-approval");
     expect(assets.js).toContain("'/api/lifecycle/runs'");
+    expect(assets.js).toContain("function renderTranscriptMessages(");
+    expect(assets.js).toContain("function renderLifecycleTranscriptBody()");
+    expect(assets.js).toContain("/api/runs/");
+    expect(assets.js).toContain("/transcript");
+    expect(assets.js).toContain("Agent activity");
+    expect(assets.css).toContain(".chat-tool");
+    expect(assets.css).toContain(".chat-live-dot");
     // Regression: the detail render guard must include the selected artifact so artifact tabs re-render,
     // and route changes reset the selection.
     expect(assets.js).toContain("JSON.stringify([data.run, data.summary, data.artifacts, state.lifecycle.artifact])");
@@ -920,6 +928,181 @@ describe("lifecycle integration API", () => {
       const page = await fetch(`${fx.base}/`);
       expect(page.status).toBe(200);
       expect(await page.text()).toContain("Lifecycle");
+    } finally {
+      await fx.close();
+    }
+  });
+});
+
+describe("live transcript API", () => {
+  function writeLifecycleRun(dir: string, id: string, extra: Record<string, unknown> = {}) {
+    const runDir = join(dir, ".opencode", "lifecycle", "runs", id);
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(
+      join(runDir, "state.json"),
+      JSON.stringify({
+        version: 1,
+        id,
+        title: `Lifecycle ${id}`,
+        goal: "Watch the agent work",
+        target: "implemented",
+        autonomy: "autopilot",
+        status: "active",
+        phase: "build",
+        directory: dir,
+        sessionID: "ses_lc",
+        createdAt: "2026-12-23T10:00:00.000Z",
+        updatedAt: "2026-12-23T10:05:00.000Z",
+        tasks: [],
+        criteria: [],
+        evidence: [],
+        findings: [],
+        decisions: [],
+        transitions: [],
+        ...extra,
+      }),
+      "utf8",
+    );
+  }
+
+  const sampleTranscript = {
+    sessionID: "ses_demo",
+    status: "idle" as const,
+    updatedAt: 1_700_000_005_000,
+    totalMessages: 2,
+    truncated: false,
+    messages: [
+      { id: "msg_u", role: "user" as const, createdAt: 1_700_000_000_000, parts: [{ type: "text" as const, text: "Write out.txt" }] },
+      {
+        id: "msg_a",
+        role: "assistant" as const,
+        agent: "general",
+        model: "opencode-go/deepseek-v4.1-flash",
+        createdAt: 1_700_000_001_000,
+        completedAt: 1_700_000_004_000,
+        finish: "stop",
+        parts: [
+          { type: "reasoning" as const, text: "Planning the file write" },
+          { type: "tool" as const, id: "call_1", name: "write", status: "completed", input: { path: "out.txt", content: "hi" }, output: "Created out.txt", durationMs: 120 },
+          { type: "text" as const, text: "DONE" },
+        ],
+      },
+    ],
+  };
+
+  test("GET /api/runs/:id/transcript returns agent transcripts from durable snapshots", async () => {
+    const fx = await startFixture();
+    try {
+      fx.env.runtime.register({
+        name: "demo/agent",
+        description: "Agent workflow",
+        async handler(ctx) {
+          return ctx.agent({ prompt: "Write out.txt", agent: "general" });
+        },
+      });
+      fx.env.host.transcript = sampleTranscript;
+      fx.env.runtime.createRun({ workflow: "demo/agent", id: "run_agent_chat", input: null });
+      await fx.env.runtime.drain();
+
+      const response = await fetch(`${fx.base}/api/runs/run_agent_chat/transcript`);
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as any;
+      expect(body.runId).toBe("run_agent_chat");
+      expect(body.runStatus).toBe("completed");
+      expect(body.transcripts).toHaveLength(1);
+      expect(body.transcripts[0]).toMatchObject({
+        sessionID: "ses_0001",
+        seq: 0,
+        operationSeqs: [0],
+        kind: "agent",
+        name: "agent",
+        operationStatus: "completed",
+        active: false,
+      });
+      expect(body.transcripts[0].transcript.messages.map((m: any) => m.role)).toEqual(["user", "assistant"]);
+      expect(body.transcripts[0].transcript.messages[1].parts.map((p: any) => p.type)).toEqual(["reasoning", "tool", "text"]);
+      expect(body.transcripts[0].transcript.messages[1].parts[1]).toMatchObject({ name: "write", status: "completed", output: "Created out.txt" });
+      // Durable snapshot persisted in SQLite.
+      expect(fx.env.runtime.store.getTranscript("run_agent_chat", 0)?.sessionID).toBe("ses_0001");
+
+      const plain = await (await fetch(`${fx.base}/api/runs/run_plain_missing/transcript`)).json() as any;
+      expect(plain.error.code).toBe("run_not_found");
+
+      fx.env.runtime.register({ name: "demo/plain", async handler(ctx) { return ctx.step("x", () => 1); } });
+      fx.env.runtime.createRun({ workflow: "demo/plain", id: "run_plain_chat" });
+      await fx.env.runtime.drain();
+      const empty = (await (await fetch(`${fx.base}/api/runs/run_plain_chat/transcript`)).json()) as any;
+      expect(empty).toEqual({ runId: "run_plain_chat", runStatus: "completed", transcripts: [] });
+
+      const wrongMethod = await fetch(`${fx.base}/api/runs/run_agent_chat/transcript`, { method: "POST", body: "{}" });
+      expect(wrongMethod.status).toBe(405);
+    } finally {
+      await fx.close();
+    }
+  });
+
+  test("GET /api/lifecycle/runs/:id/transcript serves live session chat and degrades cleanly", async () => {
+    const dir = tempProject();
+    const fileBridge = createFileLifecycleBridge(dir);
+    const calls: string[] = [];
+    const withTranscript: LifecycleBridge = {
+      ...fileBridge,
+      readSessionTranscript: async (sessionID) => {
+        calls.push(sessionID);
+        if (sessionID === "ses_broken") {
+          const { DurflowError } = await import("../src/core/errors.js");
+          throw new DurflowError("context failed for ses_broken", { code: "transcript_unavailable" });
+        }
+        return { ...sampleTranscript, sessionID };
+      },
+    };
+    const fx = await startFixture({ lifecycle: withTranscript, directory: dir });
+    try {
+      writeLifecycleRun(fx.env.directory, "lc_chat", { sessionID: "ses_lc_chat", status: "active", phase: "build" });
+      const live = await fetch(`${fx.base}/api/lifecycle/runs/lc_chat/transcript`);
+      expect(live.status).toBe(200);
+      const body = (await live.json()) as any;
+      expect(body).toMatchObject({
+        lifecycleRunId: "lc_chat",
+        sessionID: "ses_lc_chat",
+        lifecycleStatus: "active",
+        phase: "build",
+      });
+      expect(typeof body.updatedAt).toBe("number");
+      expect(body.transcript.sessionID).toBe("ses_lc_chat");
+      expect(body.transcript.messages[1].parts[2]).toEqual({ type: "text", text: "DONE" });
+
+      writeLifecycleRun(fx.env.directory, "lc_chat_broken", { sessionID: "ses_broken", status: "active" });
+      const broken = await fetch(`${fx.base}/api/lifecycle/runs/lc_chat_broken/transcript`);
+      expect(broken.status).toBe(501);
+      expect(((await broken.json()) as any).error.code).toBe("transcript_unavailable");
+
+      writeLifecycleRun(fx.env.directory, "lc_chat_nosession", { sessionID: undefined });
+      const noSession = await fetch(`${fx.base}/api/lifecycle/runs/lc_chat_nosession/transcript`);
+      expect(noSession.status).toBe(404);
+      expect(((await noSession.json()) as any).error.code).toBe("session_not_found");
+
+      const missing = await fetch(`${fx.base}/api/lifecycle/runs/lc_missing/transcript`);
+      expect(missing.status).toBe(404);
+      expect(((await missing.json()) as any).error.code).toBe("lifecycle_not_found");
+
+      const invalid = await fetch(`${fx.base}/api/lifecycle/runs/bad%20id/transcript`);
+      expect(invalid.status).toBe(400);
+      expect(((await invalid.json()) as any).error.code).toBe("invalid_run_id");
+
+      // File-only bridge (no OpenCode session access) returns a clear 501.
+      const fileOnly = await startFixture();
+      try {
+        writeLifecycleRun(fileOnly.env.directory, "lc_chat_file", { sessionID: "ses_file_only", status: "done" });
+        const unavailable = await fetch(`${fileOnly.base}/api/lifecycle/runs/lc_chat_file/transcript`);
+        expect(unavailable.status).toBe(501);
+        const unavailableBody = (await unavailable.json()) as any;
+        expect(unavailableBody.error.code).toBe("transcript_unavailable");
+        expect(unavailableBody.error.message).toContain("session bridge");
+      } finally {
+        await fileOnly.close();
+      }
+      expect(calls.length).toBeGreaterThanOrEqual(1);
     } finally {
       await fx.close();
     }

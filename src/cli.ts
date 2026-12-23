@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { ConfigurationError } from "./core/errors.js";
 import { PLUGIN_VERSION } from "./version.js";
+import { formatTranscriptText } from "./host/transcript.js";
 
 const DEFAULT_URL = "http://127.0.0.1:4319";
 const HTTP_TIMEOUT_MS = 15_000;
@@ -22,7 +23,7 @@ interface ParsedArgs {
 }
 
 const BOOLEAN_FLAGS = new Set(["json", "wait", "no-wait", "help", "version", "open", "guided"]);
-const VALUE_FLAGS = new Set(["url", "input", "input-file", "id", "timeout", "status", "workflow", "search", "limit", "payload", "payload-file", "reason", "target", "autonomy", "title"]);
+const VALUE_FLAGS = new Set(["url", "input", "input-file", "id", "timeout", "status", "workflow", "search", "limit", "payload", "payload-file", "reason", "target", "autonomy", "title", "session"]);
 
 function parseArgs(argv: string[]): ParsedArgs {
   const positionals: string[] = [];
@@ -174,6 +175,10 @@ function usage(): string {
     "                         List opencode-lifecycle runs or inspect one",
     "  lifecycle-start <goal> [--target <implemented|released|operated>] [--autonomy <guided|autopilot>] [--guided] [--title <title>] [--json]",
     "                         Start a Lifecycle run (requires opencode-lifecycle >= 0.3.0)",
+    "  transcript <runId> [--session <sessionID>] [--limit <n>] [--json]",
+    "                         Print the agent chat log (thinking, text, tool calls/results)",
+    "  lifecycle-transcript <runId> [--limit <n>] [--json]",
+    "                         Print the agent chat log for an opencode-lifecycle run",
     "  ui [--open]            Print the dashboard URL (open in browser with --open)",
     "  version                Print version",
     "  help [command]         Show this help",
@@ -184,6 +189,8 @@ function usage(): string {
     "  durflow run durflow/echo --input '{\"message\":\"hi\"}'",
     "  durflow lifecycle",
     "  durflow lifecycle-start \"Add a README section\" --target implemented --guided",
+    "  durflow transcript run_abc123 --limit 20",
+    "  durflow lifecycle-transcript lc-20261223-abc",
   ].join("\n");
 }
 
@@ -398,6 +405,14 @@ async function commandGet(base: string, parsed: ParsedArgs, io: CliIo): Promise<
   return 0;
 }
 
+function transcriptLimit(parsed: ParsedArgs): number {
+  const raw = flagString(parsed, "limit");
+  if (raw === undefined) return 50;
+  if (!/^\d+$/.test(raw)) throw new ConfigurationError("--limit must be a non-negative integer (0 shows all messages).");
+  const value = Number(raw);
+  return value === 0 ? 0 : Math.min(200, value);
+}
+
 async function main(argv: string[], io: CliIo): Promise<number> {
   const parsed = parseArgs(argv);
   const command = parsed.positionals[0];
@@ -550,6 +565,71 @@ async function main(argv: string[], io: CliIo): Promise<number> {
       io.stdout(`Session: ${result.sessionID}`);
       if (result.message) io.stdout(result.message);
       io.stdout(`Dashboard: ${base}/#/lifecycle/${encodeURIComponent(result.runId)}`);
+      return 0;
+    }
+    case "transcript": {
+      const runId = parsed.positionals[1];
+      if (!runId) throw new ConfigurationError("Usage: durflow transcript <runId> [--session <sessionID>] [--limit <n>] [--json]");
+      if (parsed.positionals.length > 2) throw new ConfigurationError(`Unexpected argument "${parsed.positionals[2]}".`);
+      const limit = transcriptLimit(parsed);
+      const sessionID = flagString(parsed, "session");
+      const data = await request<any>(base, `/api/runs/${encodeURIComponent(runId)}/transcript`);
+      if (parsed.flags.json) {
+        printJson(io, data);
+        return 0;
+      }
+      const entries = data.transcripts || [];
+      if (entries.length === 0) {
+        io.stdout(`No agent transcript recorded for run ${runId} yet.`);
+        io.stdout(`Dashboard: ${base}/#/runs/${encodeURIComponent(runId)}`);
+        return 0;
+      }
+      let entry: any = null;
+      if (sessionID) {
+        entry = entries.find((item: any) => item.sessionID === sessionID) || null;
+        if (!entry) {
+          throw new CliError(
+            `No transcript for session "${sessionID}" in run ${runId}. Available: ${entries.map((item: any) => item.sessionID).join(", ")}.`,
+          );
+        }
+      } else {
+        entry = entries.find((item: any) => item.active) || entries[0];
+      }
+      const transcript = entry.transcript || {};
+      io.stdout(
+        `${runId} · ${entry.kind} ${entry.name} · session ${entry.sessionID} · ${entry.active ? "LIVE" : entry.operationStatus}${entry.lifecycleRunId ? ` · lifecycle ${entry.lifecycleRunId}` : ""}`,
+      );
+      io.stdout(
+        `Agent chat: ${transcript.status} · ${(transcript.messages || []).length} of ${transcript.totalMessages || 0} message(s)${transcript.truncated ? " · earlier content hidden" : ""}`,
+      );
+      if (entries.length > 1) {
+        io.stdout(`Sessions: ${entries.map((item: any) => `${item.sessionID} (${item.kind}${item.active ? ", live" : ""})`).join(", ")}`);
+      }
+      io.stdout(`Dashboard: ${base}/#/runs/${encodeURIComponent(runId)}`);
+      io.stdout("");
+      io.stdout(formatTranscriptText(transcript, { limit, maxChars: 20_000 }) || "(no messages yet)");
+      return 0;
+    }
+    case "lifecycle-transcript": {
+      const runId = parsed.positionals[1];
+      if (!runId) throw new ConfigurationError("Usage: durflow lifecycle-transcript <runId> [--limit <n>] [--json]");
+      if (parsed.positionals.length > 2) throw new ConfigurationError(`Unexpected argument "${parsed.positionals[2]}".`);
+      const limit = transcriptLimit(parsed);
+      const data = await request<any>(base, `/api/lifecycle/runs/${encodeURIComponent(runId)}/transcript`);
+      if (parsed.flags.json) {
+        printJson(io, data);
+        return 0;
+      }
+      const transcript = data.transcript || {};
+      io.stdout(
+        `Lifecycle run ${data.lifecycleRunId || runId} · session ${data.sessionID || "?"} · ${data.lifecycleStatus || "unknown"}${data.phase ? ` · phase ${data.phase}` : ""}`,
+      );
+      io.stdout(
+        `Agent chat: ${transcript.status || "unknown"} · ${(transcript.messages || []).length} of ${transcript.totalMessages || 0} message(s)${transcript.truncated ? " · earlier content hidden" : ""}`,
+      );
+      io.stdout(`Dashboard: ${base}/#/lifecycle/${encodeURIComponent(runId)}`);
+      io.stdout("");
+      io.stdout(formatTranscriptText(transcript, { limit, maxChars: 20_000 }) || "(no messages yet)");
       return 0;
     }
     case "list":

@@ -176,6 +176,86 @@ Returns `200`:
 - `running` runs get `cancelRequested: true` and `immediate: false`; the in-flight execution is aborted at the next durable boundary and the run is persisted as `cancelled` with the reason.
 - Terminal runs return `409 run_conflict` (`Run "…" is already completed.`).
 
+### `GET /api/runs/:id/transcript`
+
+Returns normalized chat transcripts for every agent/lifecycle session in the run. Live-fetches while an operation is running (or when no durable snapshot exists) and otherwise serves the journaled snapshot. Unknown run → `404 run_not_found`.
+
+```json
+{
+  "runId": "run_abc",
+  "runStatus": "running",
+  "transcripts": [
+    {
+      "sessionID": "ses_123",
+      "seq": 1,
+      "operationSeqs": [1],
+      "kind": "agent",
+      "name": "agent",
+      "operationStatus": "running",
+      "active": true,
+      "updatedAt": 1798020004000,
+      "transcript": {
+        "sessionID": "ses_123",
+        "status": "running",
+        "updatedAt": 1798020004000,
+        "totalMessages": 2,
+        "truncated": false,
+        "messages": [
+          {
+            "id": "msg_u",
+            "role": "user",
+            "createdAt": 1798020000000,
+            "parts": [{ "type": "text", "text": "Create out.txt and reply DONE" }]
+          },
+          {
+            "id": "msg_a",
+            "role": "assistant",
+            "agent": "general",
+            "model": "opencode-go/deepseek-v4.1-flash",
+            "createdAt": 1798020001000,
+            "finish": "tool-calls",
+            "parts": [
+              { "type": "reasoning", "text": "I should write the file." },
+              {
+                "type": "tool",
+                "id": "call_1",
+                "name": "write",
+                "status": "completed",
+                "input": { "path": "/tmp/out.txt", "content": "hi" },
+                "output": "Wrote out.txt",
+                "durationMs": 480
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
+```
+
+- `kind` is `agent` or `lifecycle`. `active` is true while an operation for the session is running. `operationSeqs` lists all operations sharing the session (e.g. `[0, 1]` for lifecycle start + durable wait in `durflow/lifecycle-run`), and `lifecycleRunId` is included when known.
+- `transcript.status` is `running`, `idle` or `error` (derived from the last assistant entry unless the op is active). Tool `status` values: `streaming`, `running`, `completed`, `error` (or other provider states). `durationMs` is present when created/ran/completed timestamps allow it.
+- `totalMessages` counts conversation messages before truncation; `truncated` is true when older messages/parts were dropped to stay within bounds (≤200 messages, ~600 KB serialized, 12 KB per part/input/output string).
+- Runs without agent/lifecycle operations return `transcripts: []` (200).
+
+### `GET /api/lifecycle/runs/:id/transcript`
+
+Returns the chat transcript for the OpenCode session bound to a lifecycle run (`run.sessionID`). Reads live `session.context` through the OpenCode lifecycle bridge.
+
+```json
+{
+  "lifecycleRunId": "lc-20261223-abc",
+  "sessionID": "ses_lc",
+  "lifecycleStatus": "active",
+  "phase": "build",
+  "updatedAt": 1798020005000,
+  "transcript": { /* AgentTranscript, same shape as above */ }
+}
+```
+
+Errors: `400 invalid_run_id`, `404 lifecycle_not_found` (unknown run), `404 session_not_found` (run has no session id yet), `501 transcript_unavailable` (file-only server without OpenCode session access or `session.context` read failure), `405` non-GET.
+
 ### `GET /api/runs/:id/events` (SSE)
 
 Server-Sent Events stream of run events.

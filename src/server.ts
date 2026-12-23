@@ -201,6 +201,7 @@ function mapError(error: unknown): { status: number; code: string; message: stri
     if (error.code === "lifecycle_invalid") return { status: 400, code: error.code, message: error.message };
     if (error.code === "lifecycle_conflict") return { status: 409, code: error.code, message: error.message };
     if (error.code === "lifecycle_not_found") return { status: 404, code: error.code, message: error.message };
+    if (error.code === "transcript_unavailable") return { status: 501, code: error.code, message: error.message };
     if (
       error.code === "invalid_request" ||
       error.code === "invalid_run_id" ||
@@ -368,7 +369,7 @@ export function createRequestHandler(
       return;
     }
 
-    const lifecycleMatch = pathname.match(/^\/api\/lifecycle\/runs\/([^/]+)$/);
+    const lifecycleMatch = pathname.match(/^\/api\/lifecycle\/runs\/([^/]+)(?:\/(transcript))?$/);
     if (lifecycleMatch) {
       if (method !== "GET") {
         throw new HttpError(405, "method_not_allowed", `Method ${method} is not allowed for ${pathname}. Allowed: GET.`);
@@ -379,6 +380,40 @@ export function createRequestHandler(
       }
       const detail = lifecycle.get(runId);
       if (!detail) throw new HttpError(404, "lifecycle_not_found", `Lifecycle run "${runId}" was not found.`);
+      if (lifecycleMatch[2] === "transcript") {
+        const sessionID =
+          (typeof detail.run.sessionID === "string" && detail.run.sessionID) ||
+          (typeof detail.summary.sessionID === "string" && detail.summary.sessionID) ||
+          undefined;
+        if (!sessionID) {
+          throw new HttpError(404, "session_not_found", `Lifecycle run "${runId}" has no OpenCode session bound yet.`);
+        }
+        if (typeof lifecycle.readSessionTranscript !== "function") {
+          throw new HttpError(
+            501,
+            "transcript_unavailable",
+            "Live Lifecycle transcripts require the OpenCode session bridge. Start OpenCode with the opencode-lifecycle plugin (>=0.3.0) instead of a read-only file reader.",
+          );
+        }
+        let transcript;
+        try {
+          transcript = await lifecycle.readSessionTranscript(sessionID);
+        } catch (error) {
+          if (error instanceof DurflowError && error.code === "transcript_unavailable") {
+            throw new HttpError(501, "transcript_unavailable", error.message);
+          }
+          throw error;
+        }
+        sendJson(res, 200, {
+          lifecycleRunId: runId,
+          sessionID,
+          lifecycleStatus: detail.summary.status,
+          phase: detail.summary.phase,
+          updatedAt: Date.now(),
+          transcript,
+        });
+        return;
+      }
       sendJson(res, 200, { ...detail, artifactDir: lifecycle.artifactDir });
       return;
     }
@@ -437,7 +472,7 @@ export function createRequestHandler(
       return;
     }
 
-    const runMatch = pathname.match(/^\/api\/runs\/([^/]+)(?:\/(signal|cancel|events))?$/);
+    const runMatch = pathname.match(/^\/api\/runs\/([^/]+)(?:\/(signal|cancel|events|transcript))?$/);
     if (runMatch) {
       const runId = decodeParam(runMatch[1]);
       const action = runMatch[2];
@@ -446,6 +481,12 @@ export function createRequestHandler(
         const detail = runtime.getRunDetail(runId);
         const workflow = runtime.getWorkflow(detail.run.workflow);
         sendJson(res, 200, { ...detail, workflowDescription: workflow?.description });
+        return;
+      }
+
+      if (action === "transcript" && method === "GET") {
+        const result = await runtime.getRunTranscripts(runId);
+        sendJson(res, 200, result);
         return;
       }
 

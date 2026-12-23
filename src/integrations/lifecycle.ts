@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin";
 import { DurflowError } from "../core/errors.js";
+import { normalizeTranscript, type AgentTranscript } from "../host/transcript.js";
 
 /**
  * Integration with the opencode-lifecycle plugin.
@@ -201,6 +202,8 @@ export interface LifecycleBridge {
   deleteSession?(sessionID: string): Promise<void>;
   /** One-shot start (background session + RPC start) used by API/tool/CLI. */
   startExternal?(input: LifecycleStartOptions): Promise<LifecycleStartResult>;
+  /** Live chat transcript of a lifecycle-bound OpenCode session (when session access is available). */
+  readSessionTranscript?(sessionID: string): Promise<AgentTranscript>;
 }
 
 /** Durable workflow-facing API exposed as `ctx.lifecycle`. */
@@ -706,6 +709,24 @@ export function createOpenCodeLifecycleBridge(
     if (typeof sessionApi?.remove === "function") await sessionApi.remove({ sessionID });
   };
 
+  const readSessionTranscript = async (sessionID: string): Promise<AgentTranscript> => {
+    if (!sessionApi || typeof sessionApi.context !== "function") {
+      throw lifecycleError(
+        "transcript_unavailable",
+        "Live session transcripts require OpenCode session.context access, which is not available in this host.",
+      );
+    }
+    try {
+      const raw = await sessionApi.context({ sessionID });
+      return normalizeTranscript(raw, sessionID);
+    } catch (error) {
+      throw lifecycleError(
+        "transcript_unavailable",
+        `Could not read transcript for OpenCode session ${sessionID}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  };
+
   const startExternal = async (raw: LifecycleStartOptions): Promise<LifecycleStartResult> => {
     const opts = normalizeLifecycleStartOptions(raw);
     if (!canStart) {
@@ -734,6 +755,7 @@ export function createOpenCodeLifecycleBridge(
     startRun,
     deleteSession,
     startExternal,
+    readSessionTranscript,
   };
 }
 

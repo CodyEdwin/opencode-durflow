@@ -404,6 +404,68 @@ pre.code-block {
 .alert.info { border-color: rgba(110, 168, 254, 0.32); background: rgba(110, 168, 254, 0.08); color: #cfe2ff; }
 .lifecycle-banner { padding: 12px 15px; border: 1px solid var(--border); border-radius: 12px; margin-bottom: 16px; font-size: 13px; color: var(--muted); background: rgba(15, 23, 40, 0.65); }
 .lifecycle-banner strong { color: var(--text); }
+.chat-shell { border: 1px solid var(--border-soft); border-radius: 12px; overflow: hidden; background: rgba(7, 11, 20, 0.52); }
+.chat-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 9px 12px; border-bottom: 1px solid var(--border-soft); background: rgba(19, 29, 51, 0.65); }
+.chat-head-main { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.chat-head-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.chat-live { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 800; letter-spacing: 0.06em; color: #9df3da; background: var(--success-soft); border: 1px solid rgba(51, 214, 166, 0.38); }
+.chat-live-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--success); box-shadow: 0 0 0 3px rgba(51, 214, 166, 0.18); animation: chatPulse 1.2s ease-in-out infinite; }
+@keyframes chatPulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.82); } }
+.chat-status { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 750; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); background: var(--neutral-soft); border: 1px solid var(--border); }
+.chat-title { font-size: 12.5px; font-weight: 650; color: var(--text); }
+.chat-sub { font-family: var(--mono); font-size: 11px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; }
+.chat-sessions { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 9px; }
+.chat-session-btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 9px; border: 1px solid var(--border); background: var(--panel-2); color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer; }
+.chat-session-btn:hover { color: var(--text); border-color: #33466e; }
+.chat-session-btn.active { color: #07101f; background: linear-gradient(135deg, #8b7cff, #6aa8ff); border-color: transparent; }
+.chat-session-btn .chat-live-dot { box-shadow: none; }
+.chat-log { max-height: 560px; min-height: 110px; overflow-y: auto; padding: 14px 14px 16px; display: flex; flex-direction: column; gap: 13px; scroll-behavior: auto; }
+.chat-log:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.chat-loading, .chat-empty, .chat-unavailable { padding: 18px 14px; color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 8px; }
+.chat-unavailable { color: #ffccd4; background: var(--danger-soft); border: 1px solid rgba(255, 107, 129, 0.25); border-radius: 10px; display: block; }
+.chat-msg { border-radius: 12px; padding: 10px 12px; border: 1px solid var(--border-soft); background: rgba(15, 23, 40, 0.62); }
+.chat-msg.user { background: rgba(139, 124, 255, 0.1); border-color: rgba(139, 124, 255, 0.32); }
+.chat-msg.assistant { background: rgba(11, 17, 32, 0.76); }
+.chat-msg.synthetic, .chat-msg.system { background: rgba(139, 154, 181, 0.06); border-style: dashed; }
+.chat-msg-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.chat-role { font-size: 11px; font-weight: 800; letter-spacing: 0.07em; text-transform: uppercase; color: var(--accent-2); }
+.chat-msg.user .chat-role { color: var(--violet); }
+.chat-msg.assistant .chat-role { color: #8ee6d2; }
+.chat-msg.synthetic .chat-role, .chat-msg.system .chat-role { color: var(--muted); }
+.chat-msg-meta { font-family: var(--mono); font-size: 10.5px; color: var(--faint); }
+.chat-finish { font-family: var(--mono); font-size: 10px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+.chat-msg-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.chat-text { white-space: pre-wrap; word-break: break-word; color: var(--text); font-size: 13.5px; line-height: 1.58; }
+.chat-thinking { border-left: 2px solid rgba(139, 124, 255, 0.45); padding-left: 10px; }
+.chat-thinking > summary { cursor: pointer; color: var(--muted); font-size: 12px; font-weight: 650; user-select: none; list-style: none; }
+.chat-thinking > summary::-webkit-details-marker { display: none; }
+.chat-thinking > summary::before { content: "▸ "; color: var(--faint); }
+.chat-thinking[open] > summary::before { content: "▾ "; }
+.chat-thinking-body { margin-top: 5px; white-space: pre-wrap; word-break: break-word; color: var(--muted); font-size: 12.5px; line-height: 1.55; font-style: italic; }
+.chat-tool { border: 1px solid var(--border); border-radius: 10px; background: rgba(15, 23, 40, 0.78); overflow: hidden; }
+.chat-tool.tool-running, .chat-tool.tool-streaming { border-color: rgba(110, 168, 254, 0.5); }
+.chat-tool.tool-completed { border-color: rgba(51, 214, 166, 0.3); }
+.chat-tool.tool-error { border-color: rgba(255, 107, 129, 0.45); }
+.chat-tool-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding: 7px 10px; background: rgba(19, 29, 51, 0.68); }
+.chat-tool-icon { font-size: 11px; color: var(--muted); width: 13px; text-align: center; }
+.chat-tool-name { font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--text); }
+.chat-tool-title { font-size: 11.5px; color: var(--muted); }
+.chat-tool-status { margin-left: auto; }
+.chat-tool-dur { font-family: var(--mono); font-size: 10.5px; color: var(--faint); }
+.chat-tool-summary { padding: 6px 10px 0; font-size: 12px; color: var(--muted); word-break: break-word; }
+.chat-tool-summary code { white-space: pre-wrap; word-break: break-word; }
+.chat-tool-detail { padding: 4px 10px 6px; font-size: 12px; }
+.chat-tool-detail > summary { cursor: pointer; color: var(--faint); font-size: 11.5px; font-weight: 600; user-select: none; }
+.chat-tool-detail pre, .chat-tool-output { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: rgba(5, 8, 15, 0.75); border: 1px solid var(--border-soft); font-family: var(--mono); font-size: 11.5px; line-height: 1.5; color: #c9d5eb; white-space: pre-wrap; word-break: break-word; max-height: 230px; overflow: auto; }
+.chat-tool-output { margin: 0 10px 10px; }
+.chat-tool-error { padding: 7px 10px 0; color: #ffb3c0; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+.chat-error { color: #ffb3c0; background: var(--danger-soft); border: 1px solid rgba(255, 107, 129, 0.3); border-radius: 9px; padding: 7px 10px; font-size: 12.5px; white-space: pre-wrap; }
+.chat-msg-usage { font-family: var(--mono); font-size: 10.5px; color: var(--faint); }
+.chat-foot { padding: 6px 12px; border-top: 1px solid var(--border-soft); color: var(--faint); font-size: 11px; display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.chat-card-body { padding: 0 !important; }
+.lifecycle-activity { margin-bottom: 16px; }
+.action-banner-inline { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+
 @media (max-width: 1050px) {
   .detail-grid { grid-template-columns: 1fr; }
   .stats-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -421,6 +483,9 @@ pre.code-block {
   .run-header { padding: 15px; }
   .tab-panel { padding: 13px; }
   th, td { padding: 10px 12px; }
+  .chat-log { max-height: 480px; padding: 10px; }
+  .chat-head { padding: 8px 10px; }
+  .chat-msg { padding: 9px 10px; }
 }
 `;
 
@@ -447,7 +512,16 @@ const DASHBOARD_JS = String.raw`
     connected: true,
     refreshCount: 0,
     searchTimer: null,
-    lifecycle: { runs: [], total: 0, counts: {}, canStart: false, artifactDir: '', detail: null, detailId: null, artifact: '', snapshot: '' }
+    detailSnapshot: '',
+    detailTranscript: null,
+    detailTranscriptError: null,
+    detailTranscriptRunId: null,
+    transcriptSelected: null,
+    transcriptBusy: false,
+    lifecycleTranscriptBusy: false,
+    chatScroll: { run: { pinned: true, top: 0 }, lifecycle: { pinned: true, top: 0 } },
+    chatOpen: {},
+    lifecycle: { runs: [], total: 0, counts: {}, canStart: false, artifactDir: '', detail: null, detailId: null, artifact: '', snapshot: '', transcript: null, transcriptError: null, transcriptRunId: null, transcriptUnavailable: false }
   };
   var elView = document.getElementById('view');
   var elModal = document.getElementById('modal-root');
@@ -594,11 +668,22 @@ const DASHBOARD_JS = String.raw`
     state.selectedRunId = route.id || null;
     state.detail = null;
     state.detailTab = 'history';
+    state.detailSnapshot = '';
+    state.detailTranscript = null;
+    state.detailTranscriptError = null;
+    state.detailTranscriptRunId = null;
+    state.transcriptSelected = null;
+    state.transcriptBusy = false;
     state.openDetails = {};
     state.lifecycle.detail = null;
     state.lifecycle.detailId = route.view === 'lifecycle-detail' ? route.id : null;
     state.lifecycle.snapshot = '';
     state.lifecycle.artifact = '';
+    state.lifecycle.transcript = null;
+    state.lifecycle.transcriptError = null;
+    state.lifecycle.transcriptRunId = null;
+    state.lifecycle.transcriptUnavailable = false;
+    state.lifecycleTranscriptBusy = false;
     closeModal();
     updateChrome();
     if (route.view === 'runs') {
@@ -614,6 +699,7 @@ const DASHBOARD_JS = String.raw`
     } else if (route.view === 'lifecycle-detail') {
       renderLifecycleDetailLoading(route.id);
       refreshLifecycleDetail();
+      refreshLifecycleTranscript(route.id);
     } else {
       renderDetailLoading(route.id);
       refreshDetail();
@@ -848,6 +934,302 @@ const DASHBOARD_JS = String.raw`
   }
 
   // ---------------------------------------------------------------------------
+  // Live agent chat / transcript rendering (Durflow agent steps + Lifecycle)
+  // ---------------------------------------------------------------------------
+  function fmtClock(ts) {
+    if (typeof ts !== 'number' || !isFinite(ts)) return '';
+    try { return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }); }
+    catch (e) { return fmtTime(ts); }
+  }
+  function chatOpenValue(key, defaultOpen) {
+    if (Object.prototype.hasOwnProperty.call(state.chatOpen, key)) return !!state.chatOpen[key];
+    return !!defaultOpen;
+  }
+  function toolBadgeClass(status) {
+    if (status === 'error') return 'failed';
+    if (status === 'streaming' || status === 'running') return 'running';
+    if (status === 'completed') return 'completed';
+    return 'pending';
+  }
+  function toolSummaryText(tool) {
+    var input = tool.input;
+    var text = '';
+    if (typeof input === 'string') text = input;
+    else if (input && typeof input === 'object') {
+      if (typeof input.command === 'string') text = '$ ' + input.command;
+      else if (typeof input.path === 'string') text = input.path;
+      else if (typeof input.filePath === 'string') text = input.filePath;
+      else if (typeof input.url === 'string') text = input.url;
+      else if (typeof input.pattern === 'string') text = input.pattern;
+      else if (typeof input.description === 'string') text = input.description;
+      else {
+        try { text = JSON.stringify(input); } catch (e) { text = String(input); }
+      }
+    }
+    text = String(text || '').replace(/\s+/g, ' ').trim();
+    return text.length > 260 ? text.slice(0, 259) + '…' : text;
+  }
+  function renderToolPart(part, key) {
+    var status = part.status || 'pending';
+    var summary = toolSummaryText(part);
+    var inputText = typeof part.input === 'string' ? part.input : fmtJson(part.input);
+    var inputKey = key + ':input';
+    var inputOpen = chatOpenValue(inputKey, false);
+    var icon = status === 'completed' ? '✓' : status === 'error' ? '✕' : (status === 'running' || status === 'streaming') ? '◌' : '•';
+    var html = '<div class="chat-tool tool-' + esc(status) + '">' +
+      '<div class="chat-tool-head">' +
+        '<span class="chat-tool-icon" aria-hidden="true">' + icon + '</span>' +
+        '<span class="chat-tool-name">' + esc(part.name || 'tool') + '</span>' +
+        (part.title ? '<span class="chat-tool-title">' + esc(part.title) + '</span>' : '') +
+        '<span class="chat-tool-status badge ' + toolBadgeClass(status) + '">' + esc(status) + '</span>' +
+        (typeof part.durationMs === 'number' ? '<span class="chat-tool-dur">' + esc(fmtDuration(part.durationMs)) + '</span>' : '') +
+      '</div>';
+    if (summary) html += '<div class="chat-tool-summary"><code>' + esc(summary) + '</code></div>';
+    if (part.input !== undefined) {
+      html += '<details class="chat-tool-detail" data-chat-key="' + esc(inputKey) + '"' + (inputOpen ? ' open' : '') + '>' +
+        '<summary>Input</summary><pre>' + esc(inputText) + '</pre></details>';
+    }
+    if (part.error) html += '<div class="chat-tool-error">' + esc(part.error) + '</div>';
+    if (part.output) {
+      html += '<pre class="chat-tool-output">' + esc(part.output) + (part.outputTruncated ? '\n… [truncated]' : '') + '</pre>';
+    }
+    html += '</div>';
+    return html;
+  }
+  function renderTranscriptMessages(transcript, kind, live) {
+    var messages = transcript && transcript.messages ? transcript.messages : [];
+    if (!messages.length) {
+      return '<div class="chat-empty">' + (live ? '<span class="chat-live-dot"></span>Waiting for the agent to produce output…' : 'No messages were recorded for this session.') + '</div>';
+    }
+    var html = '';
+    for (var mi = 0; mi < messages.length; mi += 1) {
+      var message = messages[mi] || {};
+      var role = message.role || 'assistant';
+      var label = role === 'user' ? 'You' : role === 'assistant' ? ('Agent' + (message.agent ? ' · ' + message.agent : '')) : (message.label || (role === 'synthetic' ? 'System note' : 'System'));
+      var metaBits = [];
+      if (message.createdAt) metaBits.push(fmtClock(message.createdAt));
+      if (role === 'assistant' && message.model) metaBits.push(message.model);
+      var scope = kind + ':' + ((transcript && transcript.sessionID) || '') + ':' + (message.id || mi);
+      var streaming = role === 'assistant' && !message.completedAt && !message.finish;
+      html += '<article class="chat-msg ' + esc(role) + '">' +
+        '<div class="chat-msg-head"><span class="chat-role">' + esc(label) + '</span>' +
+          '<span class="chat-msg-meta">' + esc(metaBits.join(' · ')) + '</span>' +
+          (role === 'assistant' && message.finish ? '<span class="chat-finish">' + esc(message.finish) + '</span>' : '') +
+        '</div><div class="chat-msg-body">';
+      var parts = message.parts || [];
+      for (var pi = 0; pi < parts.length; pi += 1) {
+        var part = parts[pi] || {};
+        if (part.type === 'text') {
+          html += '<div class="chat-text">' + esc(part.text || '') + '</div>';
+        } else if (part.type === 'reasoning') {
+          var rkey = scope + ':reasoning:' + pi;
+          var openDefault = streaming || (live && mi === messages.length - 1 && role === 'assistant' && !message.completedAt);
+          var rOpen = chatOpenValue(rkey, openDefault);
+          html += '<details class="chat-thinking" data-chat-key="' + esc(rkey) + '"' + (rOpen ? ' open' : '') + '>' +
+            '<summary>Thinking' + (openDefault ? '…' : '') + '</summary>' +
+            '<div class="chat-thinking-body">' + esc(part.text || '') + '</div></details>';
+        } else if (part.type === 'tool') {
+          html += renderToolPart(part, scope + ':tool:' + (part.id || pi) + ':' + pi);
+        }
+      }
+      if (message.error) html += '<div class="chat-error">' + esc(message.error) + '</div>';
+      var usageBits = [];
+      if (message.tokens) {
+        var inTok = message.tokens.input !== undefined ? message.tokens.input : 0;
+        var outTok = message.tokens.output !== undefined ? message.tokens.output : 0;
+        usageBits.push('tokens in ' + inTok + ' · out ' + outTok);
+      }
+      if (typeof message.cost === 'number' && message.cost > 0) usageBits.push('cost $' + message.cost);
+      if (usageBits.length) html += '<div class="chat-msg-usage">' + esc(usageBits.join(' · ')) + '</div>';
+      html += '</div></article>';
+    }
+    return html;
+  }
+  function renderChatShell(opts) {
+    var t = opts.transcript || {};
+    var count = typeof t.totalMessages === 'number' ? t.totalMessages : (t.messages ? t.messages.length : 0);
+    var shown = t.messages ? t.messages.length : 0;
+    var countText = count + ' message' + (count === 1 ? '' : 's') + (count > shown ? ' (showing last ' + shown + ')' : '');
+    var subtitle = [];
+    if (opts.sessionID) subtitle.push('session ' + opts.sessionID);
+    subtitle.push(countText);
+    if (t.updatedAt) subtitle.push('updated ' + timeAgo(t.updatedAt));
+    if (t.truncated) subtitle.push('earlier content hidden');
+    return '<div class="chat-shell">' +
+      '<div class="chat-head"><div class="chat-head-main">' +
+        (opts.live ? '<span class="chat-live"><span class="chat-live-dot"></span>LIVE</span>' : '<span class="chat-status">' + esc(opts.idleLabel || 'Transcript') + '</span>') +
+        '<span class="chat-title">' + esc(opts.title || 'Agent chat') + '</span>' +
+        '<span class="chat-sub">' + esc(subtitle.join(' · ')) + '</span>' +
+      '</div><div class="chat-head-actions">' +
+        '<button type="button" class="btn small ghost" data-action="chat-latest" data-chat-key="' + esc(opts.chatKey) + '" title="Scroll to newest agent activity">↓ Latest</button>' +
+      '</div></div>' +
+      '<div class="chat-log" data-chat-scroll="' + esc(opts.chatKey) + '" tabindex="0" role="log" aria-live="polite" aria-label="Agent chat transcript">' + (opts.messagesHtml || '') + '</div>' +
+      (opts.foot ? '<div class="chat-foot">' + opts.foot + '</div>' : '') +
+    '</div>';
+  }
+  function applyChatScroll(key) {
+    var node = document.querySelector('.chat-log[data-chat-scroll="' + key + '"]');
+    if (!node) return;
+    var pos = state.chatScroll[key] || { pinned: true, top: 0 };
+    if (pos.pinned) node.scrollTop = node.scrollHeight;
+    else node.scrollTop = pos.top || 0;
+  }
+  function hasTranscriptOps(ops) {
+    if (!ops) return false;
+    for (var i = 0; i < ops.length; i += 1) {
+      if (ops[i].kind === 'agent' || ops[i].kind === 'lifecycle') return true;
+    }
+    return false;
+  }
+  function opSessionID(op) {
+    var progress = op && op.progress && typeof op.progress === 'object' ? op.progress : {};
+    var result = op && op.result && typeof op.result === 'object' ? op.result : {};
+    var detail = result.detail && typeof result.detail === 'object' ? result.detail : {};
+    var run = detail.run && typeof detail.run === 'object' ? detail.run : {};
+    var summary = detail.summary && typeof detail.summary === 'object' ? detail.summary : {};
+    if (typeof result.sessionID === 'string' && result.sessionID) return result.sessionID;
+    if (typeof result.run === 'object' && result.run && typeof result.run.sessionID === 'string' && result.run.sessionID) return result.run.sessionID;
+    if (typeof run.sessionID === 'string' && run.sessionID) return run.sessionID;
+    if (typeof summary.sessionID === 'string' && summary.sessionID) return summary.sessionID;
+    if (typeof progress.sessionID === 'string' && progress.sessionID) return progress.sessionID;
+    return '';
+  }
+  function renderRunTranscriptPanel() {
+    if (state.detailTranscriptError) {
+      return '<div class="chat-unavailable">Could not load agent activity: ' + esc(state.detailTranscriptError) + '</div>';
+    }
+    var data = state.detailTranscript;
+    if (!data) return '<div class="chat-loading"><span class="chat-live-dot"></span>Connecting to agent activity…</div>';
+    var entries = data.transcripts || [];
+    if (!entries.length) {
+      var ops = (state.detail && state.detail.operations) || [];
+      if (!hasTranscriptOps(ops)) return '<div class="chat-unavailable">This run has no agent or lifecycle steps to watch.</div>';
+      return '<div class="chat-unavailable">No transcript has been captured yet. If the agent is still starting, messages will stream in here as soon as OpenCode exposes them.</div>';
+    }
+    var selected = null;
+    for (var i = 0; i < entries.length; i += 1) {
+      if (entries[i].sessionID === state.transcriptSelected) { selected = entries[i]; break; }
+    }
+    if (!selected) {
+      for (var j = 0; j < entries.length; j += 1) if (entries[j].active) { selected = entries[j]; break; }
+      if (!selected) selected = entries[0];
+      state.transcriptSelected = selected.sessionID;
+    }
+    var selector = '';
+    if (entries.length > 1) {
+      selector = '<div class="chat-sessions" role="tablist" aria-label="Agent sessions">' + entries.map(function (entry) {
+        var label = entry.kind === 'lifecycle' ? ('Lifecycle' + (entry.lifecycleRunId ? ' · ' + entry.lifecycleRunId : '')) : ('Agent · ' + entry.name + ' #' + entry.seq);
+        return '<button type="button" class="chat-session-btn' + (entry.sessionID === selected.sessionID ? ' active' : '') + '" role="tab" aria-selected="' + (entry.sessionID === selected.sessionID ? 'true' : 'false') + '" data-action="transcript-select" data-session="' + esc(entry.sessionID) + '">' +
+          (entry.active ? '<span class="chat-live-dot"></span>' : '') + esc(label) + '</button>';
+      }).join('') + '</div>';
+    }
+    var transcript = selected.transcript || {};
+    var live = !!selected.active;
+    var title = selected.kind === 'lifecycle' ? 'Lifecycle agent activity' : ('Agent · ' + selected.name + ' (step #' + selected.seq + ')');
+    var idleLabel = selected.operationStatus === 'failed' ? 'Failed' : 'Completed agent activity';
+    var foot = '<span>Operation #' + esc(selected.seq) + ' · ' + esc(selected.operationStatus) + ' · ' + esc(selected.kind) + '</span>' +
+      (selected.lifecycleRunId ? '<span>lifecycle run <span class="mono">' + esc(selected.lifecycleRunId) + '</span></span>' : '<span>durable snapshot in SQLite</span>');
+    var messagesHtml = renderTranscriptMessages(transcript, 'run', live);
+    return selector + renderChatShell({
+      chatKey: 'run',
+      live: live,
+      title: title,
+      idleLabel: idleLabel,
+      sessionID: selected.sessionID || transcript.sessionID,
+      transcript: transcript,
+      messagesHtml: messagesHtml,
+      foot: foot
+    });
+  }
+  function renderLifecycleTranscriptBody() {
+    var st = state.lifecycle;
+    if (st.transcriptUnavailable || st.transcriptError) {
+      return '<div class="chat-unavailable">Live agent chat is unavailable for this Lifecycle run: ' + esc(st.transcriptError || 'session transcript unavailable') + '</div>';
+    }
+    if (!st.transcript) return '<div class="chat-loading"><span class="chat-live-dot"></span>Connecting to the Lifecycle agent session…</div>';
+    var data = st.transcript || {};
+    var transcript = data.transcript || {};
+    var summary = st.detail && st.detail.summary ? st.detail.summary : {};
+    var runStatus = data.lifecycleStatus || summary.status || '';
+    var live = runStatus === 'active' || runStatus === 'awaiting-approval';
+    var title = 'Lifecycle agent activity' + (data.phase ? ' · phase ' + data.phase : '');
+    var messagesHtml = renderTranscriptMessages(transcript, 'lifecycle', live);
+    var foot = '<span>lifecycle run <span class="mono">' + esc(data.lifecycleRunId || summary.id || '') + '</span> · status ' + esc(runStatus || 'unknown') + '</span>' +
+      '<span>' + (live ? 'live polling every 0.65s' : 'transcript from OpenCode session') + '</span>';
+    return renderChatShell({
+      chatKey: 'lifecycle',
+      live: live,
+      title: title,
+      idleLabel: runStatus === 'done' ? 'Completed' : 'Transcript',
+      sessionID: data.sessionID || transcript.sessionID,
+      transcript: transcript,
+      messagesHtml: messagesHtml,
+      foot: foot
+    });
+  }
+  function updateRunChatSlot() {
+    var slot = document.getElementById('agent-chat');
+    if (!slot) return;
+    slot.innerHTML = renderRunTranscriptPanel();
+    applyChatScroll('run');
+  }
+  function updateLifecycleChatSlot() {
+    var slot = document.getElementById('lifecycle-chat-slot');
+    if (!slot) return;
+    slot.innerHTML = renderLifecycleTranscriptBody();
+    applyChatScroll('lifecycle');
+  }
+  function refreshRunTranscript(runId) {
+    if (!runId || state.transcriptBusy) return Promise.resolve();
+    state.transcriptBusy = true;
+    if (state.detailTranscriptRunId !== runId) {
+      state.detailTranscript = null;
+      state.detailTranscriptError = null;
+      state.detailTranscriptRunId = runId;
+      state.transcriptSelected = null;
+    }
+    return api('/api/runs/' + encodeURIComponent(runId) + '/transcript').then(function (data) {
+      state.transcriptBusy = false;
+      if (state.view !== 'detail' || state.selectedRunId !== runId) return;
+      state.detailTranscript = data;
+      state.detailTranscriptError = null;
+      if (state.detailTab === 'activity') updateRunChatSlot();
+    }).catch(function (error) {
+      state.transcriptBusy = false;
+      if (state.view !== 'detail' || state.selectedRunId !== runId) return;
+      state.detailTranscriptError = error.message;
+      if (state.detailTab === 'activity') updateRunChatSlot();
+    });
+  }
+  function refreshLifecycleTranscript(runId) {
+    if (!runId || state.lifecycleTranscriptBusy) return Promise.resolve();
+    state.lifecycleTranscriptBusy = true;
+    if (state.lifecycle.transcriptRunId !== runId) {
+      state.lifecycle.transcript = null;
+      state.lifecycle.transcriptError = null;
+      state.lifecycle.transcriptRunId = runId;
+      state.lifecycle.transcriptUnavailable = false;
+    }
+    return api('/api/lifecycle/runs/' + encodeURIComponent(runId) + '/transcript').then(function (data) {
+      state.lifecycleTranscriptBusy = false;
+      if (state.view !== 'lifecycle-detail' || state.selectedRunId !== runId) return;
+      state.lifecycle.transcript = data;
+      state.lifecycle.transcriptError = null;
+      state.lifecycle.transcriptUnavailable = false;
+      updateLifecycleChatSlot();
+    }).catch(function (error) {
+      state.lifecycleTranscriptBusy = false;
+      if (state.view !== 'lifecycle-detail' || state.selectedRunId !== runId) return;
+      if (error.status === 501 || error.status === 404) {
+        state.lifecycle.transcriptUnavailable = true;
+        state.lifecycle.transcript = null;
+      }
+      state.lifecycle.transcriptError = error.message;
+      updateLifecycleChatSlot();
+    });
+  }
+
+  // ---------------------------------------------------------------------------
   // Run detail
   // ---------------------------------------------------------------------------
   function renderDetailLoading(runId) {
@@ -933,13 +1315,18 @@ const DASHBOARD_JS = String.raw`
         else if (op.result !== undefined) detail = '<code class="op-name">' + esc(shortJson(op.result, 160)) + '</code>';
         else if (op.progress !== undefined) detail = '<span class="td-muted">progress: ' + esc(shortJson(op.progress, 120)) + '</span>';
         else detail = '<span class="td-muted">—</span>';
+        var canWatch = op.kind === 'agent' || op.kind === 'lifecycle';
+        var watchSession = canWatch ? opSessionID(op) : '';
+        var watchBtn = canWatch
+          ? ' <button type="button" class="btn small ghost" data-action="open-activity" data-seq="' + esc(op.seq) + '" data-session="' + esc(watchSession) + '">' + (op.status === 'running' ? '● Watch live' : 'View chat') + '</button>'
+          : '';
         return '<tr><td class="td-mono">' + esc(op.seq) + '</td>' +
           '<td><span class="tag ' + kindClass + '">' + esc(op.kind) + '</span></td>' +
           '<td class="op-name">' + esc(op.name) + '</td>' +
           '<td>' + badge(op.status === 'running' ? 'running' : op.status === 'completed' ? 'completed' : 'failed') + '</td>' +
           '<td class="td-mono">' + esc(op.attempts) + '</td>' +
           '<td class="td-mono">' + esc(dur) + '</td>' +
-          '<td class="td-muted">' + detail + '</td></tr>';
+          '<td class="td-muted">' + detail + watchBtn + '</td></tr>';
       }).join('') + '</tbody></table></div>';
   }
 
@@ -1016,18 +1403,35 @@ const DASHBOARD_JS = String.raw`
       html += '<div class="card" style="margin-bottom:16px;border-color:rgba(255,107,129,0.35)"><div class="card-head"><span class="card-title" style="color:#ffb3c0">Error</span></div><div class="card-body"><pre class="code-block error-block">' + esc(fmtJson(run.error)) + '</pre></div></div>';
     }
 
+    var transcriptOps = [];
+    var activeTranscriptOp = null;
+    for (var opIndex = 0; opIndex < ops.length; opIndex += 1) {
+      var candidate = ops[opIndex];
+      if (candidate.kind !== 'agent' && candidate.kind !== 'lifecycle') continue;
+      transcriptOps.push(candidate);
+      if (!activeTranscriptOp && candidate.status === 'running') activeTranscriptOp = candidate;
+    }
+    if (activeTranscriptOp && state.detailTab !== 'activity') {
+      html += '<div class="action-banner waiting"><div class="action-banner-inline"><span class="chat-live-dot" aria-hidden="true"></span>' +
+        '<div><div class="action-banner-title">Agent is working' + (activeTranscriptOp.kind === 'agent' ? ' · ' + esc(activeTranscriptOp.name) : ' · lifecycle session') + '</div>' +
+        '<div class="action-banner-desc">Watch reasoning, streamed text and tool calls as they happen in the OpenCode chat log.</div></div></div>' +
+        '<div class="action-banner-buttons"><button class="btn primary" data-action="detail-tab" data-tab="activity">Watch agent live →</button></div></div>';
+    }
     var tabs = [
       { id: 'history', label: 'History', count: events.length },
       { id: 'operations', label: 'Operations', count: ops.length },
-      { id: 'signals', label: 'Signals', count: signals.length },
-      { id: 'raw', label: 'Raw JSON', count: null }
+      { id: 'signals', label: 'Signals', count: signals.length }
     ];
+    if (transcriptOps.length) tabs.push({ id: 'activity', label: activeTranscriptOp ? 'Agent activity · LIVE' : 'Agent activity', count: null, live: !!activeTranscriptOp });
+    tabs.push({ id: 'raw', label: 'Raw JSON', count: null });
     html += '<div class="card"><div class="tabs">' + tabs.map(function (tab) {
       return '<button class="tab-btn' + (state.detailTab === tab.id ? ' active' : '') + '" data-action="detail-tab" data-tab="' + tab.id + '">' +
+        (tab.live ? '<span class="chat-live-dot" style="margin-right:6px"></span>' : '') +
         esc(tab.label) + (tab.count !== null ? '<span class="tab-count">' + tab.count + '</span>' : '') + '</button>';
     }).join('') + '</div><div class="tab-panel">';
     if (state.detailTab === 'operations') html += renderOperations(ops);
     else if (state.detailTab === 'signals') html += renderSignals(signals);
+    else if (state.detailTab === 'activity') html += '<div id="agent-chat">' + renderRunTranscriptPanel() + '</div>';
     else if (state.detailTab === 'raw') html += '<pre class="code-block">' + esc(fmtJson(data)) + '</pre>';
     else html += renderTimeline(events);
     html += '</div></div>';
@@ -1052,8 +1456,12 @@ const DASHBOARD_JS = String.raw`
   function renderDetail() {
     var root = document.getElementById('detail-root');
     if (!root || !state.detail) return;
+    var signature = JSON.stringify([state.detail, state.detailTab]);
+    if (state.detailSnapshot === signature) return;
+    state.detailSnapshot = signature;
     root.innerHTML = buildDetailHtml(state.detail);
     bindDetailDetails();
+    if (state.detailTab === 'activity') applyChatScroll('run');
   }
 
   function refreshDetail() {
@@ -1066,6 +1474,7 @@ const DASHBOARD_JS = String.raw`
         elView.innerHTML = '<div id="detail-root"></div>';
       }
       renderDetail();
+      if (hasTranscriptOps(data.operations)) refreshRunTranscript(runId);
     }).catch(function (error) {
       if (state.view !== 'detail' || state.selectedRunId !== runId) return;
       elView.innerHTML = '<a class="back-link" href="#/">← All runs</a><div class="panel"><div class="empty-state"><span class="emoji">🔍</span><div class="big">' +
@@ -1282,6 +1691,7 @@ const DASHBOARD_JS = String.raw`
     if (state.lifecycle.snapshot === signature && document.getElementById('lifecycle-detail-root')) return;
     state.lifecycle.snapshot = signature;
     elView.innerHTML = '<div id="lifecycle-detail-root">' + buildLifecycleDetailHtml(data) + '</div>';
+    applyChatScroll('lifecycle');
   }
   function buildLifecycleDetailHtml(data) {
     var run = data.run || {};
@@ -1315,6 +1725,9 @@ const DASHBOARD_JS = String.raw`
         (summary.debug.fixPlan ? '<div class="lifecycle-item-detail"><strong>Fix plan:</strong> ' + esc(summary.debug.fixPlan) + '</div>' : '') +
       '</div></div>';
     }
+    html += '<div class="card lifecycle-activity"><div class="card-head"><span class="card-title">Agent activity</span>' +
+      '<span class="td-muted td-mono">' + (summary.sessionID ? 'session ' + esc(summary.sessionID) : 'no OpenCode session') + '</span></div>' +
+      '<div class="card-body chat-card-body" id="lifecycle-chat-slot">' + renderLifecycleTranscriptBody() + '</div></div>';
     html += '<div class="lifecycle-detail-grid">';
     // Left column
     html += '<div>';
@@ -1582,7 +1995,32 @@ const DASHBOARD_JS = String.raw`
     else if (action === 'start-workflow') openStartModal(target.getAttribute('data-workflow') || '');
     else if (action === 'close-modal') closeModal();
     else if (action === 'copy') copyText(target.getAttribute('data-copy') || '');
-    else if (action === 'detail-tab') { state.detailTab = target.getAttribute('data-tab') || 'history'; renderDetail(); }
+    else if (action === 'detail-tab') {
+      state.detailTab = target.getAttribute('data-tab') || 'history';
+      if (state.detailTab === 'activity') state.chatScroll.run = { pinned: true, top: 0 };
+      renderDetail();
+      if (state.detailTab === 'activity' && state.selectedRunId) refreshRunTranscript(state.selectedRunId);
+    }
+    else if (action === 'open-activity') {
+      state.detailTab = 'activity';
+      var selectedSession = target.getAttribute('data-session') || '';
+      if (selectedSession) state.transcriptSelected = selectedSession;
+      state.chatScroll.run = { pinned: true, top: 0 };
+      renderDetail();
+      if (state.selectedRunId) refreshRunTranscript(state.selectedRunId);
+    }
+    else if (action === 'transcript-select') {
+      state.transcriptSelected = target.getAttribute('data-session') || '';
+      state.chatScroll.run = { pinned: true, top: 0 };
+      updateRunChatSlot();
+    }
+    else if (action === 'chat-latest') {
+      var chatKey = target.getAttribute('data-chat-key') || 'run';
+      state.chatScroll[chatKey] = { pinned: true, top: 0 };
+      applyChatScroll(chatKey);
+      if (chatKey === 'run' && state.selectedRunId) refreshRunTranscript(state.selectedRunId);
+      if (chatKey === 'lifecycle' && state.selectedRunId) refreshLifecycleTranscript(state.selectedRunId);
+    }
     else if (action === 'cancel-run') cancelSelectedRun();
     else if (action === 'open-signal') openSignalModal();
     else if (action === 'approve-run') quickApproval(true);
@@ -1604,6 +2042,22 @@ const DASHBOARD_JS = String.raw`
     }
   });
 
+  // Remember chat scroll/follow preference and toggled reasoning/tool details.
+  elView.addEventListener('scroll', function (event) {
+    var t = event.target;
+    if (!t || !t.getAttribute || !t.getAttribute('data-chat-scroll')) return;
+    var key = t.getAttribute('data-chat-scroll');
+    var pos = state.chatScroll[key] || { pinned: true, top: 0 };
+    pos.top = t.scrollTop;
+    pos.pinned = (t.scrollHeight - t.scrollTop - t.clientHeight) < 48;
+    state.chatScroll[key] = pos;
+  }, true);
+  elView.addEventListener('toggle', function (event) {
+    var t = event.target;
+    if (!t || !t.getAttribute || !t.getAttribute('data-chat-key')) return;
+    state.chatOpen[t.getAttribute('data-chat-key')] = !!t.open;
+  }, true);
+
   // Polling loop
   function tick() {
     if (document.hidden) return;
@@ -1619,13 +2073,25 @@ const DASHBOARD_JS = String.raw`
   updateChrome();
   handleRoute();
   setInterval(tick, 1600);
+  // Faster live polling for agent chat while viewing activity.
+  setInterval(function () {
+    if (document.hidden) return;
+    if (state.view === 'detail' && state.detailTab === 'activity' && state.selectedRunId) {
+      refreshRunTranscript(state.selectedRunId);
+    } else if (state.view === 'lifecycle-detail' && state.selectedRunId && !state.lifecycle.transcriptUnavailable) {
+      var d = state.lifecycle.detail;
+      var s = d && d.summary;
+      var active = s && (s.status === 'active' || s.status === 'awaiting-approval');
+      if (active || !state.lifecycle.transcript) refreshLifecycleTranscript(state.selectedRunId);
+    }
+  }, 650);
 })();
 `;
 
 export function renderDashboard(options: DashboardOptions): string {
   const config = JSON.stringify({
     projectName: options.projectName || "project",
-    version: options.version || "0.1.0",
+    version: options.version || "0.2.0",
     live: true,
   }).replace(/</g, "\\u003c");
   return `<!doctype html>

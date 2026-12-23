@@ -2,6 +2,24 @@
 
 All notable changes to `opencode-durflow` are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-23
+
+### Added
+
+- **Live agent activity / chat transcript viewer.** Watch AI agents work in progress in the dashboard, close to the OpenCode chat log:
+  - Pure `src/host/transcript.ts` normalizes `ctx.session.context()` into bounded chat transcripts: user prompts, assistant thinking/reasoning blocks, streamed text, tool calls (`streaming`/`running`/`completed`/`error`) with inputs, outputs, errors, durations, titles, model/agent, tokens and cost; caps/truncates long content and messages; `formatTranscriptText()` renders readable logs for tools/CLI.
+  - Durable `transcripts` SQLite table (schema migration 2) with `saveTranscript`/`getTranscript`/`listTranscripts`; `RunContext.agent` polls and journals live snapshots while waiting (plus a final snapshot) so transcripts stay viewable after completion/crash and recover on replay.
+  - `DurflowHost.readSessionTranscript()` implemented by the OpenCode host; `opencode-lifecycle` bridge reads Lifecycle session transcripts via the same OpenCode context.
+  - `runtime.getRunTranscripts(runId)` aggregates/dedupes transcripts per session for `agent` and `lifecycle` operations (start + wait of `durflow/lifecycle-run`), live-fetching while active and falling back to durable snapshots.
+  - HTTP API `GET /api/runs/:id/transcript` and `GET /api/lifecycle/runs/:id/transcript` (clear 501 `transcript_unavailable` / 404 handling).
+  - Dashboard: **Agent activity** tab on Durflow run pages (with session tabs, LIVE badge, active agent banner, Watch/View chat buttons on operations, auto-follow scroll, preserved expanded details, thinking and tool cards) and a live **Agent activity** chat panel on Lifecycle run detail; polls every ~0.65s while watching.
+  - Tool action `transcript` (`runId` or `lifecycleRunId`, optional `sessionID`/`limit`), `/durflow transcript <runId> [sessionID]`, `/durflow lifecycle-transcript <lcRunId>`, and CLI `durflow transcript` / `durflow lifecycle-transcript` with `--session`, `--limit`, `--json`.
+- 167 deterministic tests (new transcript normalization/formatting, store persistence, live agent polling, lifecycle transcript aggregation, API, dashboard JS/HTML checks, plugin tool/commands, CLI).
+
+### Changed
+
+- `ctx.lifecycle.wait` progress checkpoints now also record the lifecycle `runId` and `sessionID`, letting transcript aggregation correlate start/wait operations.
+
 ## [0.1.0] - 2026-12-23
 
 Initial public release.

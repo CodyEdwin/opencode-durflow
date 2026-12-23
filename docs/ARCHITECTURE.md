@@ -10,10 +10,11 @@ Durflow is a single-process, SQLite-backed durable execution engine embedded in 
 | `src/core/errors.ts` | `DurflowError` hierarchy: validation, configuration, conflict, non-determinism, cancellation, timeout, `SuspendError` (internal control flow), `RuntimeStoppedError`. |
 | `src/core/types.ts` | Records: `RunRecord`, `OperationRecord`, `SignalRecord`, `EventRecord`, statuses, `WaitingFor`. |
 | `src/core/store.ts` | `DurflowStore` around `node:sqlite` (`DatabaseSync`): schema migrations, WAL, transactional helpers, run/op/signal/event repositories, claim/lease/reclaim queries, counts, list filters. |
-| `src/core/context.ts` | `RunContext`: deterministic replay engine and the workflow-facing durable primitives (`step`, `generate`, `agent`, `sleep`, `signal`, `log`, `throwIfCancelled`). |
+| `src/core/context.ts` | `RunContext`: deterministic replay engine and the workflow-facing durable primitives (`step`, `generate`, `agent`, `sleep`, `signal`, `log`, `throwIfCancelled`); polls/persists live agent transcripts while waiting. |
 | `src/core/runtime.ts` | `DurflowRuntime`: workflow registry, create/list/get/signal/cancel APIs, worker scheduler, lease heartbeat and reclaim, cancellation enforcement, event subscription, `drain()` for tests. |
 | `src/host/types.ts` | `DurflowHost` interface and model spec parsing (`provider/model#variant`). |
 | `src/host/extract.ts` | Pure extraction of reply text and usage from OpenCode session context/messages. |
+| `src/host/transcript.ts` | Pure normalization/formatting of session contexts into bounded chat transcripts (user, assistant text/reasoning, tools with states/input/output/error/timing, usage, synthetic/system), plus text formatter for tool/CLI. |
 | `src/host/opencode.ts` | `createOpenCodeHost(ctx)`: model resolution, `experimental.generate.text`, child-session create/prompt/wait/context, cleanup. |
 | `src/workflows/types.ts` | `defineWorkflow`, `WorkflowDefinition`, `WorkflowContext`, `RetryOptions`, generate/agent options. |
 | `src/workflows/builtin.ts` | Six built-in `durflow/*` demo workflows. |
@@ -33,6 +34,7 @@ The database lives at `.opencode/durflow/durflow.db` (configurable). `PRAGMA jou
 - `operations` — primary key `(run_id, seq)`: `kind` (`step|sleep|signal|generate|agent`), `name`, `status` (`running|completed|failed`), `attempts`, `result`, `error`, `progress` (JSON checkpoint), `wake_at`, timestamps.
 - `signals` — autoincrement `id`, `run_id`, `name`, `payload`, `consumed_seq`, timestamps. Indexed by `(run_id, name, consumed_seq, id)`.
 - `events` — autoincrement `id`, `run_id`, `type`, `data`, optional dedupe `key`, `created_at`. Unique partial index on `(run_id, key) WHERE key IS NOT NULL` makes event emission idempotent across replays.
+- `transcripts` (migration 2) — primary key `(run_id, seq)`: `session_id`, `status`, `data` (normalized `AgentTranscript` JSON), `updated_at`. Stores live/durable chat snapshots for `agent` and `lifecycle` operations; cascades with the run. Indexed by run/updated_at and session_id.
 
 Results are stored as `{"value": ...}` envelopes so `undefined`/`null`/objects round-trip unambiguously. All mutations that must be atomic run through `store.transaction(fn)`.
 
@@ -152,6 +154,21 @@ Durflow ships without a runtime dependency on `opencode-lifecycle`, but integrat
 
 When the lifecycle plugin is not installed at all, the dashboard still loads, the lifecycle list is empty, and start attempts return read-only guidance. No Durflow engine behavior depends on lifecycle being present.
 
+## Live agent transcripts (watch agents work)
+
+Users can watch an agent's OpenCode chat log while it works — both for `ctx.agent` steps in Durflow runs and for `opencode-lifecycle` runs.
+
+- **Normalization.** `src/host/transcript.ts` (`normalizeTranscript`) converts `ctx.session.context()` entries into `{ sessionID, status, updatedAt, messages, totalMessages, truncated }`. Supported message types: `user` (text + attachment count), `assistant` (agent, model, timing/finish/error, tokens/cost, and `content` parts: `text`, `reasoning` with timing, `tool` with id/name/status/input/output/error/title/timestamps/duration), `synthetic` notes, and `compaction` summaries. `system` instruction dumps (e.g. lifecycle context updates), `idle`, `agent-switched`, `model-switched` and unknown entries are ignored so the chat log stays focused on the conversation and tool work. Status derives from the last assistant entry (`error`, incomplete → `running`, otherwise `idle`) and can be overridden with `{ active: true|false }`.
+- **Bounds.** Part text/output/input strings are capped (`maxPartChars` 12,000 default; recursive value capping for tool inputs), transcripts keep the latest `maxMessages` (200 default) and drop oldest messages until serialized size fits `maxChars` (600,000 default); `truncated` flags loss. `formatTranscriptText` keeps the tail within `maxChars` and supports `limit`/`includeReasoning`/`includeTools`.
+- **Live capture for agent steps.** During `ctx.agent`, `RunContext` calls `host.readSessionTranscript(sessionID, { active })` immediately, then polls every `transcriptPollIntervalMs` (default 250ms, clamped 25–10000) while `waitSession` runs, and saves changed snapshots via `store.saveTranscript(runId, seq, sessionID, transcript, now)`. The poller uses an abortable timer, stops on completion/cancel/worker abort, and is best-effort: transcript read/save failures never fail the agent step. Snapshots are replaced per `(run_id, seq)` so SQLite does not grow per poll. On crash/reclaim the existing snapshot remains and polling resumes.
+- **Lifecycle sessions.** The OpenCode lifecycle bridge exposes `readSessionTranscript(sessionID)` using the same `session.context` + normalizer. The file-only bridge (no OpenCode session access) omits it and the API returns `501 transcript_unavailable`.
+- **Aggregation.** `DurflowRuntime.getRunTranscripts(runId)` scans operation rows of kind `agent` and `lifecycle`. It derives `sessionID` (and `lifecycleRunId` for lifecycle ops) from operation `result`/`progress`; `lifecycle.wait` progress records both so start + wait operations correlate and dedupe to one session entry with `operationSeqs` (e.g. `[0,1]`). While an operation is running, or when no snapshot exists, it live-fetches from the host/lifecycle bridge and persists the snapshot; otherwise it serves the durable snapshot. Entries are sorted active-first, then newest seq, and expose `active`, `operationStatus`, `kind`, `name`, `lifecycleRunId`, `updatedAt`, and `transcript`.
+- **HTTP API.** `GET /api/runs/:id/transcript` returns `{ runId, runStatus, transcripts }`; `GET /api/lifecycle/runs/:id/transcript` validates the lifecycle run/session and returns `{ lifecycleRunId, sessionID, lifecycleStatus, phase, updatedAt, transcript }` (404 missing run/session, 501 when no session bridge or context read fails).
+- **Dashboard.** The run detail page adds an **Agent activity** tab (rendered from `/transcript`) with session chips when multiple agent/lifecycle sessions exist, a LIVE badge while any op is active, an active "Agent is working — Watch live" banner, and chat rendering: user prompts, collapsible thinking (open by default while streaming), text blocks, tool cards (status badge, duration, concise input summary, collapsible JSON input, always-visible output/error), usage footer. The Lifecycle detail page includes the same chat shell directly under the run header, polling `/api/lifecycle/runs/:id/transcript` while the run is active. A 650ms live poller updates only the chat slot (not the whole page); scroll position/auto-follow and expanded `<details>` are preserved via `state.chatScroll`/`state.chatOpen` and capture listeners; a **↓ Latest** button re-pins follow mode.
+- **Tool / command / CLI.** `durflow` tool `action=transcript` (runId or lifecycleRunId, optional sessionID/limit), `/durflow transcript`, `/durflow lifecycle-transcript`, and `durflow transcript` / `durflow lifecycle-transcript` format snapshots via `formatTranscriptText` (CLI supports `--session`, `--limit`, `--json`).
+
+Polling `session.context` is intentional: the promise plugin API exposes current persisted session messages (OpenCode updates them as streaming/tool state changes via `SessionMessageContentUpdated`) and `session.wait`, but no public per-token stream; this works identically for Durflow child sessions and lifecycle-bound sessions without private APIs or runtime dependencies.
+
 ## Failure model
 
 | Failure | Behavior |
@@ -164,6 +181,7 @@ When the lifecycle plugin is not installed at all, the dashboard still loads, th
 | Signal arrives while worker offline | Stored in `signals`; consumed on next execution. |
 | Cancellation while running | `cancel_requested` observed by heartbeat; abort signal at next boundary; run persisted `cancelled`. |
 | Non-deterministic workflow edit | Sequence mismatch raises `NonDeterminismError` and fails the run without mutating the mismatched op. |
+| Transcript read/poll fails | Best-effort: ignored by the agent poller; stored snapshots remain. Dashboard shows a loading/unavailable note; API returns empty transcript list or 501 for lifecycle sessions without session access. |
 | Lifecycle RPC unavailable | Lifecycle start fails with `lifecycle_unavailable`; list/get/dashboard remain read-only from artifacts. |
 | Worker crash during `ctx.lifecycle.start` | Session id is already checkpointed; replay reuses it and the idempotent lifecycle start returns the existing run. |
 | Workflow file syntax/import error | Recorded in load errors; plugin, worker, and healthy workflows keep running. |

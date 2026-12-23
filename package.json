@@ -1,6 +1,6 @@
 {
   "name": "opencode-durflow",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Durflow: Temporal-style durable execution for AI agents, built into OpenCode as a plugin with its own web UI. SQLite journaling, deterministic replay, crash recovery, durable timers, signals/approvals and OpenCode Go model/agent steps.",
   "type": "module",
   "main": "./dist/plugin.js",

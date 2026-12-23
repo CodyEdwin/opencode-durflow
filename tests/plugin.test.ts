@@ -97,7 +97,7 @@ describe("plugin registration and dashboard lifecycle", () => {
     });
     try {
       expect(PLUGIN_ID).toBe("opencode-durflow");
-      expect(PLUGIN_VERSION).toBe("0.1.0");
+      expect(PLUGIN_VERSION).toBe("0.2.0");
       expect(tool).toBeDefined();
       expect(tool.name).toBe("durflow");
       expect(tool.description).toContain("durable workflow execution");
@@ -382,7 +382,8 @@ describe("tool actions and background execution", () => {
       });
       expect(fake.promptCalls[0].id).toMatch(/^msg_[0-9a-f]{26}$/);
       expect(fake.waitCalls).toEqual([{ sessionID: "ses_fake_001" }]);
-      expect(fake.contextCalls).toEqual([{ sessionID: "ses_fake_001" }]);
+      expect(fake.contextCalls.length).toBeGreaterThanOrEqual(1);
+      expect(fake.contextCalls.every((call: any) => call.sessionID === "ses_fake_001")).toBe(true);
       expect(agent.operations.map((op: any) => [op.kind, op.name, op.status])).toEqual([["agent", "agent", "completed"]]);
 
       await runTool({
@@ -424,7 +425,7 @@ describe("/durflow command", () => {
     try {
       const base = (await runTool({ action: "ui" })).trim();
       expect(await runCommand(fake, command, "")).toContain("[opencode-durflow]");
-      expect(fake.sessionPrompts.at(-1)?.text).toContain("Durflow 0.1.0 — worker running");
+      expect(fake.sessionPrompts.at(-1)?.text).toContain("Durflow 0.2.0 — worker running");
       expect(await runCommand(fake, command, "status")).toContain("Workflows: 9 registered");
       expect(await runCommand(fake, command, "help")).toContain("/durflow start <workflow> [json]");
       expect(await runCommand(fake, command, "?")).toContain("/durflow signal");
@@ -674,6 +675,96 @@ describe("lifecycle integration through the plugin", () => {
         ["lifecycle", "lifecycle.wait", "completed"],
       ]);
       expect(fake.rpcCalls.at(-1)?.input).toMatchObject({ sessionID: "ses_fake_001", goal: "Workflow orchestrated goal", target: "implemented", autonomy: "autopilot" });
+    } finally {
+      await cleanup();
+    }
+  });
+});
+
+describe("live transcript tool and command surfaces", () => {
+  test("tool action=transcript returns agent chat logs for Durflow and Lifecycle runs", async () => {
+    const { cleanup, runTool, waitForRun } = await setupPlugin({ options: { port: 0, pollIntervalMs: 15, leaseMs: 500 } });
+    try {
+      const base = (await runTool({ action: "ui" })).trim();
+      expect(await runTool({ action: "help" })).toContain("transcript: read the live/recent agent chat log");
+
+      // Run with no agent/lifecycle steps reports no transcript.
+      await runTool({ action: "start", workflow: "durflow/echo", input: { message: "plain" }, id: "run_tx_plain" });
+      await waitForRun(base, "run_tx_plain");
+      expect(await runTool({ action: "transcript", runId: "run_tx_plain" })).toContain("No agent transcript recorded for run run_tx_plain yet.");
+
+      // Agent step transcript (fake OpenCode context has reasoning + assistant text).
+      await runTool({ action: "start", workflow: "durflow/agent", input: { prompt: "Watch the agent work", agent: "general" }, id: "run_tx_agent" });
+      const agentDone = await waitForRun(base, "run_tx_agent");
+      expect(agentDone.run.status).toBe("completed");
+      const transcript = await runTool({ action: "transcript", runId: "run_tx_agent" });
+      expect(transcript).toContain("Run run_tx_agent · agent agent · session ses_fake_001 · completed");
+      expect(transcript).toContain("Agent chat: idle");
+      expect(transcript).toContain(`Dashboard: ${base}/#/runs/run_tx_agent`);
+      expect(transcript).toContain("[user");
+      expect(transcript).toContain("Watch the agent work");
+      expect(transcript).toContain("[assistant");
+      expect(transcript).toContain("[thinking] fake reasoning");
+      expect(transcript).toContain("Fake agent reply: Watch the agent work");
+      // limit=1 keeps only the last message.
+      const limited = await runTool({ action: "transcript", runId: "run_tx_agent", limit: 1 });
+      expect(limited).toContain("Fake agent reply: Watch the agent work");
+      expect(limited).not.toContain("[user");
+      expect(limited).toContain("earlier transcript truncated");
+      // Explicit unknown session produces a helpful error; known session works.
+      expect(await runTool({ action: "transcript", runId: "run_tx_agent", sessionID: "ses_nope" })).toContain("No transcript for session \"ses_nope\"");
+      expect(await runTool({ action: "transcript", runId: "run_tx_agent", sessionID: "ses_fake_001" })).toContain("session ses_fake_001");
+      expect(await runTool({ action: "transcript" })).toContain("Error: action=transcript requires `runId`");
+      expect(await runTool({ action: "transcript", runId: "missing" })).toContain('Run "missing" was not found.');
+
+      // Lifecycle run transcript uses the lifecycle bridge + OpenCode session context.
+      const lcStarted = await runTool({ action: "lifecycle", goal: "Lifecycle chat", title: "Chatty" });
+      const match = lcStarted.match(/Started lifecycle run (\S+)/);
+      expect(match).toBeTruthy();
+      const lcRunId = match![1].replace(/\.$/, "");
+      const lifeTx = await runTool({ action: "transcript", lifecycleRunId: lcRunId });
+      expect(lifeTx).toContain(`Lifecycle run ${lcRunId} · session ses_fake_`);
+      expect(lifeTx).toContain("active · phase plan");
+      expect(lifeTx).toContain("Agent chat:");
+      expect(lifeTx).toContain("[assistant");
+      expect(lifeTx).toContain("Fake agent reply:");
+      expect(lifeTx).toContain(`Dashboard: ${base}/#/lifecycle/${lcRunId}`);
+      expect(await runTool({ action: "transcript", lifecycleRunId: "lc_missing" })).toContain('Error: Lifecycle run "lc_missing" was not found.');
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("works read-only and relays transcript errors for lifecycle runs when session access is unavailable", async () => {
+    const readOnly = await setupPlugin({ options: { port: 0, pollIntervalMs: 15 }, disableRpc: true });
+    try {
+      expect(await readOnly.runTool({ action: "transcript", lifecycleRunId: "lc_none" })).toContain('Error: Lifecycle run "lc_none" was not found.');
+      expect(await readOnly.runTool({ action: "transcript" })).toContain("Error: action=transcript requires `runId`");
+    } finally {
+      await readOnly.cleanup();
+    }
+  });
+
+  test("/durflow transcript and lifecycle-transcript commands relay chat logs", async () => {
+    const { fake, cleanup, command, runTool, waitForRun } = await setupPlugin({ options: { port: 0, pollIntervalMs: 15, leaseMs: 500 } });
+    try {
+      const base = (await runTool({ action: "ui" })).trim();
+      await runTool({ action: "start", workflow: "durflow/agent", input: { prompt: "Command watch" }, id: "run_cmd_agent" });
+      await waitForRun(base, "run_cmd_agent");
+      expect(await runCommand(fake, command, "help")).toContain("/durflow transcript <runId>");
+      const tx = await runCommand(fake, command, "transcript run_cmd_agent");
+      expect(tx).toContain("Run run_cmd_agent · agent agent · session ses_fake_001 · completed");
+      expect(tx).toContain("Fake agent reply: Command watch");
+      expect(await runCommand(fake, command, "transcript run_cmd_agent ses_fake_001")).toContain("Fake agent reply: Command watch");
+      expect(await runCommand(fake, command, "transcript")).toContain("Usage: /durflow transcript <runId> [sessionID]");
+      expect(await runCommand(fake, command, "transcript run_cmd_agent ses_other")).toContain("No transcript for session");
+
+      const lc = await runTool({ action: "lifecycle", goal: "Command lifecycle chat" });
+      const lcRunId = lc.match(/Started lifecycle run (\S+)/)![1].replace(/\.$/, "");
+      const lcTx = await runCommand(fake, command, "lifecycle-transcript " + lcRunId);
+      expect(lcTx).toContain(`Lifecycle run ${lcRunId} · session ses_fake_`);
+      expect(lcTx).toContain("[assistant");
+      expect(await runCommand(fake, command, "lifecycle-transcript")).toContain("Usage: /durflow lifecycle-transcript <lifecycleRunId>");
     } finally {
       await cleanup();
     }

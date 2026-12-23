@@ -13,6 +13,7 @@ import {
 import type { DurflowStore } from "./store.js";
 import type { EventRecord, OperationKind, OperationRecord, RunRecord } from "./types.js";
 import type { DurflowHost } from "../host/types.js";
+import type { AgentTranscript } from "../host/transcript.js";
 import { modelRefToString } from "../host/types.js";
 import type {
   AgentOptions,
@@ -39,6 +40,7 @@ import {
 } from "../integrations/lifecycle.js";
 
 const AGENT_PROGRESS_VERSION = 1;
+const DEFAULT_TRANSCRIPT_POLL_MS = 250;
 
 interface AgentProgress {
   v?: typeof AGENT_PROGRESS_VERSION;
@@ -56,6 +58,8 @@ interface LifecycleStartProgress {
 interface LifecycleWaitProgress {
   v?: number;
   startedAt?: number;
+  runId?: string;
+  sessionID?: string;
   lastStatus?: string;
   lastPhase?: string;
 }
@@ -68,6 +72,7 @@ export interface RunContextServices {
   signal: AbortSignal;
   emitEvent: (event: EventRecord) => void;
   lifecycle?: LifecycleBridge;
+  transcriptPollIntervalMs?: number;
 }
 
 function clampNumber(value: unknown, fallback: number, min: number, max: number): number {
@@ -137,6 +142,7 @@ export class RunContext implements WorkflowContext {
   private readonly store: DurflowStore;
   private readonly host: DurflowHost;
   private readonly lifecycleBridge: LifecycleBridge | undefined;
+  private readonly transcriptPollIntervalMs: number;
   private readonly now: () => number;
   private readonly runSignal: AbortSignal;
   private readonly emitEvent: (event: EventRecord) => void;
@@ -149,6 +155,10 @@ export class RunContext implements WorkflowContext {
     this.store = services.store;
     this.host = services.host;
     this.lifecycleBridge = services.lifecycle;
+    this.transcriptPollIntervalMs =
+      typeof services.transcriptPollIntervalMs === "number" && Number.isFinite(services.transcriptPollIntervalMs)
+        ? Math.max(25, Math.min(10_000, Math.trunc(services.transcriptPollIntervalMs)))
+        : DEFAULT_TRANSCRIPT_POLL_MS;
     this.now = services.now;
     this.runSignal = services.signal;
     this.emitEvent = services.emitEvent;
@@ -591,7 +601,53 @@ export class RunContext implements WorkflowContext {
         state = { ...state, promptSent: true };
         await checkpoint(state);
       }
-      await this.host.waitSession(sessionID, signal);
+
+      // Poll the session chat while the agent works so the dashboard/CLI can
+      // watch reasoning, text and tool calls live; snapshots are journaled in
+      // SQLite (best effort) and never affect the step outcome.
+      const readTranscript = this.host.readSessionTranscript?.bind(this.host);
+      let lastTranscriptJson = "";
+      const saveTranscriptIfChanged = async (active: boolean): Promise<void> => {
+        if (!readTranscript) return;
+        try {
+          const transcript = await readTranscript(sessionID, { active });
+          if (!transcript || !Array.isArray(transcript.messages)) return;
+          const serialized = JSON.stringify(transcript);
+          if (serialized === lastTranscriptJson) return;
+          lastTranscriptJson = serialized;
+          this.saveTranscriptSnapshot(seq, sessionID, transcript);
+        } catch {
+          // Context may be temporarily unavailable; keep waiting for the agent.
+        }
+      };
+      let poller: Promise<void> | undefined;
+      const pollController = new AbortController();
+      if (readTranscript) {
+        await saveTranscriptIfChanged(true);
+        const pollSignal = pollController.signal;
+        const onParentAbort = () => pollController.abort();
+        if (signal.aborted) pollController.abort();
+        else signal.addEventListener("abort", onParentAbort, { once: true });
+        poller = (async () => {
+          while (!pollSignal.aborted) {
+            try {
+              await waitWithAbort(this.transcriptPollIntervalMs, pollSignal);
+            } catch {
+              break;
+            }
+            if (pollSignal.aborted) break;
+            await saveTranscriptIfChanged(true);
+          }
+          signal.removeEventListener("abort", onParentAbort);
+        })();
+      }
+      try {
+        await this.host.waitSession(sessionID, signal);
+      } finally {
+        pollController.abort();
+        if (poller) await poller.catch(() => undefined);
+        await saveTranscriptIfChanged(false);
+      }
       this.throwIfCancelled();
       const result = await this.host.readSessionResult(sessionID);
       if (!result || typeof result.text !== "string") {
@@ -616,6 +672,15 @@ export class RunContext implements WorkflowContext {
         timeoutMs: options.timeoutMs,
       },
     });
+  }
+
+  /** Persist a best-effort chat transcript snapshot for an operation (never breaks execution). */
+  private saveTranscriptSnapshot(seq: number, sessionID: string, transcript: AgentTranscript): void {
+    try {
+      this.store.saveTranscript(this.record.id, seq, sessionID, { ...transcript, sessionID: transcript.sessionID || sessionID }, this.now());
+    } catch {
+      // Transcript snapshots are observability only; never fail an agent step for them.
+    }
   }
 
   /** Durable opencode-lifecycle start (checkpoints sessionID before RPC and runId after). */
@@ -764,8 +829,19 @@ export class RunContext implements WorkflowContext {
           throw new DurflowError(`Lifecycle run "${runId}" was not found.`, { code: "lifecycle_not_found", retryable: false });
         }
         const { status, phase } = detail.summary;
-        if (state.lastStatus !== status || state.lastPhase !== phase) {
-          state = { ...state, lastStatus: status, lastPhase: phase };
+        const observedRunId = detail.summary.id || detail.run.id;
+        const observedSessionID =
+          (typeof detail.run.sessionID === "string" && detail.run.sessionID) ||
+          (typeof detail.summary.sessionID === "string" && detail.summary.sessionID) ||
+          state.sessionID;
+        if (state.lastStatus !== status || state.lastPhase !== phase || state.runId !== observedRunId || state.sessionID !== observedSessionID) {
+          state = {
+            ...state,
+            runId: observedRunId,
+            ...(observedSessionID ? { sessionID: observedSessionID } : {}),
+            lastStatus: status,
+            lastPhase: phase,
+          };
           await checkpoint(state);
         }
         if (waitOptions.stopOn.includes(status)) return { detail, timedOut: false };

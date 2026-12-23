@@ -1,4 +1,5 @@
 import { ConfigurationError } from "../core/errors.js";
+import type { AgentTranscript } from "./transcript.js";
 
 export interface ModelRef {
   providerID: string;
@@ -69,6 +70,8 @@ export interface DurflowHost {
   promptSession(request: PromptSessionRequest): Promise<void>;
   waitSession(sessionID: string, signal?: AbortSignal): Promise<void>;
   readSessionResult(sessionID: string): Promise<HostAgentResult>;
+  /** Optional live chat transcript of the session (messages, reasoning, tool calls). */
+  readSessionTranscript?(sessionID: string, options?: { active?: boolean }): Promise<AgentTranscript>;
   deleteSession?(sessionID: string): Promise<void>;
 }
 
